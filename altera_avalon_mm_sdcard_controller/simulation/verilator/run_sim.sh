@@ -266,7 +266,14 @@ fi
 #              FatFs's sector number is 64 bits wide, as FF_LBA64 makes it.
 #   dma_nocd   DMA, no switch, and split every 3 blocks like pio_nocd - so the
 #              non-blocking calls, which only a DMA build can run, take their
-#              transfers in pieces too
+#              transfers in pieces too. And the processor has a data cache
+#              with 32-byte lines, which the harness models as the worst case
+#              one allows: the DMA master may only use memory the driver has
+#              flushed, and may only write into lines the buffer wholly owns.
+#              Every Nios II example system in this repository has such a
+#              cache, and until this build did, a driver that never flushed
+#              anything passed every test here. dma_cd keeps the processor
+#              without one, where a word-aligned buffer is all the DMA needs.
 #   slow_cpu   pio_cd's build again with SLOW_CPU extra clock cycles per access.
 #              A word read through DATA costs one DATA read, SLOW_CPU + 1
 #              clocks - the driver reads STATUS once per batch of words -
@@ -293,11 +300,12 @@ fi
 # ---------------------------------------------------------------------------
 SLOW_CPU=300
 
+# name : DMA : card-detect switch : data cache line size, 0 for none : -D options
 DRIVER_CFGS=(
-    "pio_cd:0:1:"
-    "dma_cd:1:1:"
-    "pio_nocd:0:0:-DALT_SDCARD_MAX_BLOCKS_PER_TRANSFER=3u -DSDCARD_STUB_LBA64"
-    "dma_nocd:1:0:-DALT_SDCARD_MAX_BLOCKS_PER_TRANSFER=3u"
+    "pio_cd:0:1:0:"
+    "dma_cd:1:1:0:"
+    "pio_nocd:0:0:0:-DALT_SDCARD_MAX_BLOCKS_PER_TRANSFER=3u -DSDCARD_STUB_LBA64"
+    "dma_nocd:1:0:32:-DALT_SDCARD_MAX_BLOCKS_PER_TRANSFER=3u"
 )
 
 # Runs one harness binary and classifies the result. Exit 2 from the harness is
@@ -320,7 +328,7 @@ run_driver_bin () {
 }
 
 build_driver () {
-    local name="$1" dma="$2" cd="$3" cdefs="$4"
+    local name="$1" dma="$2" cd="$3" dcache="$4" cdefs="$5"
     local obj="$OBJROOT/obj_dir_driver_$name"
     local log="$OBJROOT/run_driver_$name.log"
     local CINC=(-I "$ROOT/tb/driver/stubs" -I "$ROOT/tb/driver"
@@ -341,10 +349,15 @@ build_driver () {
     rm -f "$obj/simx"
     # -Werror: the driver is held to "clean under -Wall -Wextra" elsewhere, and
     # the harness must not be the place a warning is allowed to hide.
+    # sim_string.h is forced in ahead of each file: it tells the modelled data
+    # cache when the processor copies into or out of a buffer, which a driver
+    # run natively would otherwise do unseen. The sources are not modified.
     for c in "${CSRC[@]}"; do
         # $cdefs is deliberately unquoted: it is a list of -D options.
         # shellcheck disable=SC2086
-        if ! gcc -std=c99 -O1 -g -Wall -Wextra -Werror $cdefs "${CINC[@]}" \
+        if ! gcc -std=c99 -O1 -g -Wall -Wextra -Werror $cdefs \
+                -DSDCARD_CFG_DCACHE="$dcache" "${CINC[@]}" \
+                -include "$ROOT/tb/driver/sim_string.h" \
                 -c -o "$obj/${c%%:*}.o" "${c#*:}" >> "$log" 2>&1; then
             echo "=== driver_$name ==="
             echo "  BUILD FAILED (${c#*:}) - see $log"
@@ -357,7 +370,7 @@ build_driver () {
     verilator --cc --exe --build --assert -j "$(nproc)" -Wall \
         "${PCHFIX[@]}" "${WAIVE[@]}" +define+SDCARD_DPI_MEM \
         -GUSE_DMA="$dma" -GUSE_CARD_DETECT="$cd" \
-        -CFLAGS "$CXXSTD -DSDCARD_CFG_DMA=$dma -DSDCARD_CFG_CD=$cd -I$ROOT/tb/driver -I$ROOT/tb/driver/stubs" \
+        -CFLAGS "$CXXSTD -DSDCARD_CFG_DMA=$dma -DSDCARD_CFG_CD=$cd -DSDCARD_CFG_DCACHE=$dcache -I$ROOT/tb/driver -I$ROOT/tb/driver/stubs" \
         -LDFLAGS "-no-pie -pthread" \
         --Mdir "$obj" -o simx \
         "${RTL[@]}" \
@@ -380,8 +393,8 @@ build_driver () {
 
 if [ "$WHICH" = "all" ] || [ "$WHICH" = "driver" ]; then
     for entry in "${DRIVER_CFGS[@]}"; do
-        IFS=: read -r name dma cd cdefs <<< "$entry"
-        if build_driver "$name" "$dma" "$cd" "$cdefs"; then
+        IFS=: read -r name dma cd dcache cdefs <<< "$entry"
+        if build_driver "$name" "$dma" "$cd" "$dcache" "$cdefs"; then
             run_driver_bin "$name" "$OBJROOT/obj_dir_driver_$name/simx" \
                 "$OBJROOT/run_driver_$name.log"
         fi

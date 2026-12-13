@@ -693,6 +693,14 @@ to fix as well: `STATUS` now counts a command the register block has accepted
 and the sequencer has not yet reached, and a `DATA` word pushed in the same
 cycle, so a read in the cycle after any write reflects it.
 
+What the harness could not show for as long as its processor had one view of
+memory was the DMA master going round a data cache. One DMA build now models a
+cache at its worst — a line the driver has not flushed is taken to be cached
+and dirty — and the driver as it stood failed 70 of that build's 118 checks.
+The driver now flushes each buffer before the DMA is given it, and lets the DMA
+write only into cache lines the buffer owns; the README's verification section
+has the detail.
+
 ---
 
 ## 10. Relationship to the SD Host Controller standard (SDHCI)

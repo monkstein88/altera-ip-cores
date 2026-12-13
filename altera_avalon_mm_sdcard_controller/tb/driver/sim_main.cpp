@@ -39,6 +39,60 @@
 // MAP_32BIT and -no-pie are Linux x86-64. Elsewhere a DMA build exits 2 -
 // "could not check", not "failed" - and the PIO builds, which never hand the
 // core a pointer it dereferences, run as usual.
+//
+// -----------------------------------------------------------------------------
+// THE DATA CACHE
+// -----------------------------------------------------------------------------
+// A Nios II/f keeps recently used memory in a write-back data cache. The DMA
+// master is a second bus master and goes round it: it reads what is in MEMORY,
+// which is not what the processor last wrote if that is still in a dirty line,
+// and what it writes to memory the processor does not see while an older copy
+// of the line is cached - and loses altogether if that copy is dirty and gets
+// written back over it. The driver is the only place that knows a buffer is
+// about to be handed to the DMA, so the driver has to flush it first.
+//
+// Run natively, none of that exists: the host has one view of memory, so a
+// driver that never flushed anything passed every test here and would have
+// corrupted data on the only kind of processor the examples in this repository
+// use. A build given SDCARD_CFG_DCACHE (the line size) therefore MODELS the
+// cache - not its contents, which would mean intercepting every host load and
+// store, but the one thing that matters: for each line, whether the DMA may
+// use it. The model is the worst case a real cache allows. A line it has not
+// been told otherwise about is assumed to be cached and dirty.
+//
+//   alt_dcache_flush(start, len)  every line the range touches is written back
+//       and dropped from the cache, as on the target. A line the range covers
+//       COMPLETELY is also taken to belong to the buffer being flushed; one it
+//       covers in part is shared with whatever else lives in the rest of it.
+//
+//   the processor reads           the line is cached again (clean).
+//   the processor writes          the line is cached and dirty.
+//       The harness learns of these from sim_cpu_reads() and sim_cpu_writes().
+//
+//   the DMA reads memory          needs memory to be current: flushed, and not
+//       (a write to the card)     written by the processor since. Otherwise
+//                                 it is given a poison word, which is what the
+//                                 card then stores.
+//
+//   the DMA writes memory         needs the line to be out of the cache AND
+//       (a read from the card)    to belong to the buffer. Otherwise the word
+//                                 is dropped, and the processor goes on seeing
+//                                 what it saw before.
+//
+// The second condition on a DMA write is the one a flush alone does not meet.
+// A line the buffer only partly owns can be touched by its other tenant while
+// the transfer runs - the stack variables beside a buffer on the stack are the
+// obvious case, and the driver's own polling loop writes them - which brings
+// the line back into the cache, dirty, with the old contents of the buffer's
+// part of it. Whenever that line is written back, the data the DMA put there
+// goes. So memory the DMA writes into has to own whole cache lines, and the
+// model holds the driver to it.
+//
+// Every refused access is counted, the first is reported with the test it
+// happened in, and driver_tests.c fails the run on any. What the model cannot
+// see is a touch nobody told it about: a buffer changed by hand between a
+// flush and a transfer, with no call to sim_cpu_writes(), still counts as
+// flushed. That makes it lenient there, never falsely strict.
 // =============================================================================
 
 #include "Vavalon_mm_sdcard_controller_drv_top.h"
@@ -52,12 +106,18 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <unordered_map>
 
 extern "C" {
 #include "sim.h"
 #include "sys/alt_irq.h"
+#include "sys/alt_cache.h"
 int driver_tests(void);
 }
+
+#ifndef SDCARD_CFG_DCACHE
+#define SDCARD_CFG_DCACHE 0
+#endif
 
 using Top = Vavalon_mm_sdcard_controller_drv_top;
 
@@ -204,15 +264,88 @@ extern "C" void alt_irq_enable_all(alt_irq_context context)
 }
 
 // ---------------------------------------------------------------------------
-// DPI: the DMA's view of memory is the host's
+// The processor's data cache - see THE DATA CACHE above
+// ---------------------------------------------------------------------------
+static const uintptr_t LINE = SDCARD_CFG_DCACHE;      // bytes, 0 = no cache
+
+enum : unsigned char {
+    LINE_MEM_CURRENT = 1,   // memory holds what the processor last wrote
+    LINE_NOT_CACHED  = 2,   // the processor holds no copy of the line
+    LINE_OWNED       = 4    // the whole line belongs to the flushed buffer
+};
+
+// By line address. A line that is not here is the worst case: cached, dirty.
+static std::unordered_map<uintptr_t, unsigned char> dcache;
+static unsigned dcache_faults;
+
+static unsigned char line_state(uintptr_t addr)
+{
+    auto it = dcache.find(addr & ~(LINE - 1u));
+    return (it == dcache.end()) ? 0 : it->second;
+}
+
+static void dcache_fault(const char *what, uintptr_t addr)
+{
+    if (dcache_faults++ == 0) {
+        std::printf("  FAIL  %s: the DMA %s at 0x%08lx, which the processor's "
+                    "data cache could still be holding - the driver has to "
+                    "flush a buffer before the DMA uses it, and a buffer the "
+                    "DMA writes into has to own whole cache lines\n",
+                    budget_owner, what, static_cast<unsigned long>(addr));
+        std::fflush(stdout);
+    }
+}
+
+extern "C" void alt_dcache_flush(void *start, alt_u32 len)
+{
+    if (!LINE || !len) return;
+    const uintptr_t a = reinterpret_cast<uintptr_t>(start);
+    const uintptr_t e = a + len;
+    for (uintptr_t l = a & ~(LINE - 1u); l < e; l += LINE) {
+        const bool whole = (l >= a) && (l + LINE <= e);
+        dcache[l] = LINE_MEM_CURRENT | LINE_NOT_CACHED | (whole ? LINE_OWNED : 0);
+    }
+}
+
+extern "C" void sim_cpu_reads(const void *p, unsigned long bytes)
+{
+    if (!LINE || !bytes) return;
+    const uintptr_t a = reinterpret_cast<uintptr_t>(p);
+    for (uintptr_t l = a & ~(LINE - 1u); l < a + bytes; l += LINE) {
+        auto it = dcache.find(l);
+        if (it != dcache.end())
+            it->second &= static_cast<unsigned char>(~(LINE_NOT_CACHED | LINE_OWNED));
+    }
+}
+
+extern "C" void sim_cpu_writes(const void *p, unsigned long bytes)
+{
+    if (!LINE || !bytes) return;
+    const uintptr_t a = reinterpret_cast<uintptr_t>(p);
+    for (uintptr_t l = a & ~(LINE - 1u); l < a + bytes; l += LINE) dcache.erase(l);
+}
+
+// ---------------------------------------------------------------------------
+// DPI: the DMA's view of memory is the host's - where the cache lets it be
 // ---------------------------------------------------------------------------
 unsigned int drv_mem_rd(unsigned int word_addr)
 {
+    const uintptr_t addr = static_cast<uintptr_t>(word_addr) << 2;
+    if (LINE && !(line_state(addr) & LINE_MEM_CURRENT)) {
+        dcache_fault("read memory", addr);
+        return 0xDEADCAC8u;             // not what the processor wrote
+    }
     return *host_word(word_addr);
 }
 
 void drv_mem_wr(unsigned int word_addr, unsigned int data)
 {
+    const uintptr_t     addr = static_cast<uintptr_t>(word_addr) << 2;
+    const unsigned char need = LINE_NOT_CACHED | LINE_OWNED;
+    if (LINE && (line_state(addr) & need) != need) {
+        dcache_fault("wrote memory", addr);
+        return;                         // the processor never sees it
+    }
     *host_word(word_addr) = data;
 }
 
@@ -298,6 +431,9 @@ void sim_card_set_prog_bytes(int which, unsigned byte_times)
 
 int sim_cfg_dma(void)          { return SDCARD_CFG_DMA; }
 int sim_cfg_card_detect(void)  { return SDCARD_CFG_CD; }
+int sim_cfg_dcache(void)       { return SDCARD_CFG_DCACHE; }
+
+unsigned sim_dcache_faults(void) { return dcache_faults; }
 
 unsigned long long sim_cycles(void)       { return cycles; }
 unsigned long long sim_bus_accesses(void) { return accesses; }
@@ -365,9 +501,10 @@ static void *run(void *)
     top->reset_n = 1;
     for (int i = 0; i < 8; i++) tick();
 
-    std::printf("driver harness: DMA %s, card detect %s, %u CPU cycles per access\n",
+    std::printf("driver harness: DMA %s, card detect %s, data cache %s, "
+                "%u CPU cycles per access\n",
                 SDCARD_CFG_DMA ? "on" : "off", SDCARD_CFG_CD ? "on" : "off",
-                cpu_cycles);
+                SDCARD_CFG_DCACHE ? "modelled" : "none", cpu_cycles);
 
     g_rc = driver_tests();
 

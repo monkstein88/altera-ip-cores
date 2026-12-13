@@ -99,8 +99,13 @@
  * alt_sdcard_transfer_status() - and may start the next transfer.
  *
  * Only with the DMA: without it the processor moves every word, and there is
- * nothing to hand back. Only word-aligned buffers: a misaligned one would need
- * the bounce buffer the blocking calls keep on their stack. If no card is
+ * nothing to hand back. Only buffers the DMA can be given - see BLOCK ACCESS
+ * below: any other would need the bounce buffer the blocking calls keep on
+ * their stack. And the buffer is the DMA's until the transfer has ended: do
+ * not read or write it before the callback runs or
+ * alt_sdcard_transfer_status() reports the end - on a processor with a data
+ * cache, even a look at a buffer being read into leaves a stale copy of it in
+ * the cache. If no card is
  * identified the start call identifies one first, as the blocking calls do,
  * and that part blocks. While a transfer runs, every other call that talks to
  * the card returns ALT_SDCARD_ERR_BUSY; alt_sdcard_reset_datapath() abandons it.
@@ -278,10 +283,23 @@ int alt_sdcard_probe(alt_sdcard_dev *dev);
  * converts to a byte address for standard-capacity cards, which is the whole
  * reason the caller does not have to care which kind of card is fitted.
  *
- * Any buffer works. A word-aligned one is moved by the DMA in a single
- * multi-block stream; a misaligned one, which the DMA cannot address, goes a
- * block at a time through a bounce buffer on the stack - correct, and slower.
- * Either way the buffer must be memory the DMA master can reach. */
+ * BLOCK ACCESS. Any buffer works. With the DMA, one the DMA can be given is
+ * moved in a single multi-block stream; any other goes a block at a time
+ * through a bounce buffer on the stack - correct, and slower. The DMA can be
+ * given
+ *
+ *   - for a write, any word-aligned buffer;
+ *   - for a read, a word-aligned buffer on a processor with no data cache,
+ *     and on one with a data cache a buffer that starts on a cache line
+ *     boundary: NIOS2_DCACHE_LINE_SIZE in system.h, 32 bytes on a Nios II/f.
+ *     The DMA writes memory behind the cache's back, so it is only let write
+ *     into cache lines the buffer has to itself.
+ *
+ * The driver takes the buffer out of the data cache, with alt_dcache_flush(),
+ * before the DMA is given it, so the caller has no cache call to make. What is
+ * left to the caller: the buffer must be memory the DMA master can reach, and
+ * nothing else - an interrupt handler, another thread - may touch it until
+ * the call returns. */
 int alt_sdcard_read_blocks (alt_sdcard_dev *dev, alt_u32 block,
                             void *buf, alt_u32 count);
 int alt_sdcard_write_blocks(alt_sdcard_dev *dev, alt_u32 block,
@@ -290,7 +308,9 @@ int alt_sdcard_write_blocks(alt_sdcard_dev *dev, alt_u32 block,
 /* The same transfers, returning as soon as they are under way - see
  * NON-BLOCKING TRANSFERS above. Returns ALT_SDCARD_OK once started, or what
  * stopped it starting: ALT_SDCARD_ERR_PARAM for a core or configuration
- * without the DMA or a misaligned buffer, ALT_SDCARD_ERR_BUSY if one is still
+ * without the DMA or a buffer the DMA cannot be given (BLOCK ACCESS above: one
+ * that is not word-aligned, or a read into one that does not start on a cache
+ * line), ALT_SDCARD_ERR_BUSY if one is still
  * running, and otherwise what the blocking call would return before its first
  * command. `done` may be 0; `context` is handed back to it. */
 int alt_sdcard_read_blocks_start (alt_sdcard_dev *dev, alt_u32 block,

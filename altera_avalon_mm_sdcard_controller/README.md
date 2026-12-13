@@ -15,7 +15,7 @@ driver the BSP picks up by itself.
 > behavioural SD card model — with the full-core suite run in five
 > configurations — plus bound SVA assertions proven live by fault injection,
 > 22 checks on the Platform Designer component, and the HAL driver itself run
-> against the RTL: 112 checks, in four builds. None of that is a substitute for
+> against the RTL: 118 checks, in four builds. None of that is a substitute for
 > hardware, and the DE10-Lite this repository's other examples target has no
 > microSD socket — see
 > [Verification status](#verification-status--what-is-and-is-not-proven).
@@ -364,12 +364,44 @@ already finished answers the CMD12 as illegal instead, which costs one command.
 
 ### Buffers
 
-Any buffer works. With the DMA, a word-aligned one moves in a single multi-block
-stream; a misaligned one, which the DMA cannot address, goes a block at a time
-through a bounce buffer on the stack — correct, and slower. A transfer longer
-than `BLK_COUNT`'s 16 bits is issued in pieces, and an address past the end of
-the card is refused rather than sent, since on a standard-capacity card the byte
-address would otherwise wrap to near block 0.
+Any buffer works. With the DMA, one the DMA can be given moves in a single
+multi-block stream; any other goes a block at a time through a bounce buffer on
+the stack — correct, and slower. A transfer longer than `BLK_COUNT`'s 16 bits is
+issued in pieces, and an address past the end of the card is refused rather
+than sent, since on a standard-capacity card the byte address would otherwise
+wrap to near block 0.
+
+What the DMA can be given depends on the direction and on the processor:
+
+| Transfer | Processor without a data cache | Processor with one (Nios II/f) |
+| --- | --- | --- |
+| Write to the card | any word-aligned buffer | any word-aligned buffer |
+| Read from the card | any word-aligned buffer | a buffer that starts on a cache line: `NIOS2_DCACHE_LINE_SIZE` in `system.h`, 32 bytes |
+
+The DMA master is a second bus master, and it reads and writes memory, not the
+processor's data cache. So the driver takes the buffer out of the cache, with
+`alt_dcache_flush()`, before the DMA is given it: dirty lines are written back,
+which is what a write to the card needs, and none is left to hide what a read
+puts in memory or to be written back over it. The caller makes no cache call.
+
+A flush cannot protect a read buffer that shares its first or last cache line
+with something else, though. A store to the neighbour while the transfer runs
+brings the line back into the cache with the buffer's old bytes in it, and
+writing that line back destroys what the card sent. Hence the stricter rule
+for reads: the DMA writes only into cache lines the buffer has to itself. A
+512-byte block is a whole number of lines, so a buffer that starts on a line
+owns every line it touches:
+
+```c
+static alt_u8 sector[512] __attribute__((aligned(32)));
+```
+
+The driver's own DMA buffers — the bounce buffer, and the sixteen bytes a card
+register is read into — are carved the same way. Two things remain the
+caller's: the buffer must be memory the DMA master can reach, and nothing else
+may touch it until the transfer has ended. Without the DMA, and on a processor
+without a data cache, none of this changes anything: the flush is an empty
+function in the HAL.
 
 ### Transfers that return at once
 
@@ -380,7 +412,8 @@ and a read for its result. So a DMA build has a second pair of calls, which
 start the transfer and return:
 
 ```c
-static alt_u32 blocks[8 * 128];    /* eight blocks, word-aligned */
+/* eight blocks, on a cache line so the DMA may read into them */
+static alt_u32 blocks[8 * 128] __attribute__((aligned(32)));
 
 static void sd_done(alt_sdcard_dev *dev, int result, void *context)
 {
@@ -404,9 +437,12 @@ While one runs, every other call that talks to the card returns
 `ALT_SDCARD_ERR_BUSY`, and `alt_sdcard_reset_datapath()` abandons it. Two
 things are refused with `ALT_SDCARD_ERR_PARAM` rather than done slowly: a build
 without the DMA, where the processor moves every word and there is nothing to
-hand back, and a buffer that is not word-aligned, which needs the bounce buffer
-the blocking calls keep on their stack. If no card is identified the start call
-identifies one first, and that part does not return early.
+hand back, and a buffer the DMA cannot be given (see [Buffers](#buffers): one
+that is not word-aligned, or on a processor with a data cache a read into one
+that does not start on a cache line), which needs the bounce buffer the
+blocking calls keep on their stack. The buffer is the DMA's from the start call
+until the callback: leave it alone in between. If no card is identified the
+start call identifies one first, and that part does not return early.
 
 ### FatFs
 
@@ -471,12 +507,12 @@ full Quartus toolchain tries to build a project.
 | `phy` | 18 | Exactly 8.00 SPI clocks per byte at every divisor; bit-exact loopback; the `SAMPLE_DLY` bound; every received byte paired with the byte sent alongside it |
 | `fifo` | 5 | Byte↔word round trip both directions, little-endian order, partial-word flush |
 | `core` | 81 | Identification, single and multi-block both directions, CSD/CID, every card-reported failure, `ERR_INFO` contents, every per-state timeout escape, soft reset from inside a transfer, the response window at five clock settings, a multi-block read drained slower than the card, stalled by the memory and never drained at all, read throughput floor, the multi-block write saving, `STATUS` in the cycle after a write, Avalon conformance |
-| `driver` | 112 | The HAL driver itself against the RTL, in four builds, on a processor more than twice as slow as the card and on one with no delay between bus accesses: identification on first use, both capacity classes, CRC retries, the card stopped after a failed read or write, card removal and swaps with and without a switch, interrupts, non-blocking transfers, misaligned buffers, transfer splitting, the PIO loop's cost per word, the FatFs glue |
+| `driver` | 118 | The HAL driver itself against the RTL, in four builds, on a processor more than twice as slow as the card and on one with no delay between bus accesses: identification on first use, both capacity classes, CRC retries, the card stopped after a failed read or write, card removal and swaps with and without a switch, interrupts, non-blocking transfers, misaligned buffers, the DMA kept to memory the driver has flushed from a modelled data cache and to cache lines the buffer owns, transfer splitting, the PIO loop's cost per word, the FatFs glue |
 | `check_hw_tcl.tcl` | 22 | The component executes; parameters and ports exist; validation rejects exactly the bad configurations |
-| `check_driver_builds.sh` | 4 | The driver compiles clean under `-Wall -Wextra`; CSD capacity arithmetic for both structure versions; the FatFs glue compiles clean with 32- and 64-bit sector numbers; the register header stands alone |
+| `check_driver_builds.sh` | 4 | The driver compiles clean under `-Wall -Wextra`, for a processor with a data cache and for one without; CSD capacity arithmetic for both structure versions; the FatFs glue compiles clean with 32- and 64-bit sector numbers; the register header stands alone |
 | `check_assertions_fire.sh` | 7 faults | Each injected into a scratch copy and required to be caught by the assertion meant to catch it |
 | `check_figures.sh` | 19 files | The 9 figures and their generator inputs, each re-rendered and compared byte for byte, because a stale picture is worse than a missing one. Needs `graphviz` for the block diagrams, a recorded `wave.vcd` for the timing figures, and Node with the WaveDrom module to render their SVGs — without the renderer it still compares their JSON; short of those it reports **INCOMPLETE** with a count, rather than passing on what it could not look at, and never FAIL for a tool that is missing |
-| `check_facts.py` | 323 | Every register offset, parameter default, line count and measured figure in these documents, re-derived from the RTL |
+| `check_facts.py` | 325 | Every register offset, parameter default, line count and measured figure in these documents, re-derived from the RTL |
 | `check_synthesis.sh` | 5 configs | The RTL through Quartus for the DE10-Lite part in the default, `tight`, `big`, `nodma` and `noburst` configurations: each synthesises, fits and meets a 100 MHz clock, holds area and Fmax to a budget, and puts **exactly** `FIFO_DEPTH_BYTES` × 8 bits in a memory block — so a buffer that slips back into registers fails by name rather than by growing |
 | `check_qsys.sh` | 7 | The component in **real** Platform Designer: it loads, its interfaces are the expected six, `USE_DMA=0` genuinely removes `m0`, and a system containing it generates |
 | lint | 10 configs | `-Wall` clean across every parameter that changes what is built |
@@ -581,6 +617,36 @@ call. The sweep now catches all 38.
 That work led to a last RTL change. `RESP0` and `RESP1` are cleared when a
 command starts, where they used to keep the previous command's response — which
 is how a response read in the wrong format could pass unnoticed.
+
+### A buffer the processor still held in its cache
+
+The harness's processor has one view of memory, so the DMA master and the
+driver always agreed about what a buffer held. A Nios II/f has a write-back
+data cache, the DMA master goes round it, and the driver made no cache call at
+all: a write sent the card whatever was in memory, not what the caller had just
+stored, and a read landed in memory the processor did not look at while it
+still held the line — or was written over when that line went back.
+
+The DMA build without a card-detect switch now models a data cache with 32-byte
+lines. It models the rule, not the contents, and at its worst: a line the driver
+has not flushed since the processor last wrote it is taken to be in the cache
+and dirty. The DMA master reading such a line is given a marker word in place
+of the data, its write into a cached line is dropped, and so is its write into
+a line no flush covered whole — one the buffer shares with a neighbour. Against
+the driver as it stood, that build failed 70 of its 118 checks, the first of
+them the CSD read during identification.
+
+The driver now flushes each buffer before the DMA is given it and keeps the
+DMA's writes to cache lines the buffer owns — see [Buffers](#buffers). Each of
+the six places that takes was then removed from a scratch copy, one at a time:
+the three flushes, the line-boundary rule for reads, and the carving of the
+driver's two own DMA buffers. Every one fails checks in that build, from one
+check to 70 of them. For the removals that concern the driver's own buffers
+the number depends on the host as well, since those buffers are on its stack.
+
+A model is not a processor. This shows the driver keeps to the rule; that a
+Nios II/f's cache needs no more than the rule is taken from its documentation,
+and like the rest of this core has not been on a board.
 
 ### A read the host cannot keep up with
 

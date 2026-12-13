@@ -19,9 +19,14 @@
 # generated BSP sources rather than against this file.
 #
 # The stubs below reproduce just enough of the HAL to type-check: the integer
-# typedefs, the IORD/IOWR accessors as volatile pointer dereferences, and the
-# interrupt registration signature. That is sufficient to catch everything in
-# the paragraph above, and it costs a second.
+# typedefs, the IORD/IOWR accessors as volatile pointer dereferences, the
+# interrupt registration signature, the data-cache flush, and the two lines of
+# system.h that say whether the processor has a data cache. That is sufficient
+# to catch everything in the paragraph above, and it costs a second.
+#
+# The driver is compiled twice, for a processor with no data cache and for one
+# with 32-byte lines: what it does about the cache is decided by the
+# preprocessor, so one compile type-checks only half of it.
 #
 # It does NOT prove the driver works, or that it matches the real HAL's
 # semantics. Running it is tb/driver/'s job - the driver against the RTL, in
@@ -84,6 +89,30 @@ static inline void alt_irq_enable_all(alt_irq_context context) { (void)context; 
 #endif
 EOF
 
+cat > "$STUB/sys/alt_cache.h" <<'EOF'
+#ifndef __ALT_CACHE_H__
+#define __ALT_CACHE_H__
+#include "alt_types.h"
+/* The real one writes back and invalidates the cache lines the range touches,
+ * and is an empty function on a processor with no data cache. */
+static inline void alt_dcache_flush(void *start, alt_u32 len)
+{ (void)start; (void)len; }
+#endif
+EOF
+
+# What a BSP's system.h says about the data cache: both zero where the
+# processor has none. STUB_DCACHE_LINE is set on the command line below.
+cat > "$STUB/system.h" <<'EOF'
+#ifndef __SYSTEM_H_
+#define __SYSTEM_H_
+#ifndef STUB_DCACHE_LINE
+#define STUB_DCACHE_LINE 0
+#endif
+#define NIOS2_DCACHE_LINE_SIZE  STUB_DCACHE_LINE
+#define NIOS2_DCACHE_SIZE       (STUB_DCACHE_LINE * 64)
+#endif
+EOF
+
 echo ""
 echo "=== HAL driver compile check ==="
 echo ""
@@ -94,16 +123,24 @@ FLAGS=(-std=c99 -Wall -Wextra -Wno-unused-parameter -c -o /dev/null
 
 fail=0
 
-if "$CC" "${FLAGS[@]}" "$ROOT/HAL/src/altera_avalon_mm_sdcard_controller.c" 2>&1 | tee /tmp/drvcc.$$; then
-    if [ -s /tmp/drvcc.$$ ]; then
-        echo "  FAIL  compiled with warnings"
-        fail=1
-    else
-        echo "  PASS  driver compiles clean under -Wall -Wextra"
+drv_ok=1
+: > /tmp/drvcc.$$
+for dcache in "" "-DSTUB_DCACHE_LINE=32"; do
+    # shellcheck disable=SC2086
+    if ! "$CC" "${FLAGS[@]}" $dcache \
+            "$ROOT/HAL/src/altera_avalon_mm_sdcard_controller.c" >> /tmp/drvcc.$$ 2>&1; then
+        drv_ok=0
     fi
-else
+done
+cat /tmp/drvcc.$$
+if [ $drv_ok -eq 0 ]; then
     echo "  FAIL  driver does not compile"
     fail=1
+elif [ -s /tmp/drvcc.$$ ]; then
+    echo "  FAIL  compiled with warnings"
+    fail=1
+else
+    echo "  PASS  driver compiles clean under -Wall -Wextra, with and without a data cache"
 fi
 
 # ---------------------------------------------------------------------------

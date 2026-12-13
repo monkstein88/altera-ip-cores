@@ -67,7 +67,7 @@ nothing about it has been measured on hardware. What it has is:
 | | |
 |---|---|
 | Testbenches | 3 — shifter, FIFO, full core — plus the HAL driver run against the RTL |
-| Checks | 104 in the three testbenches, 112 in the driver harness |
+| Checks | 104 in the three testbenches, 118 in the driver harness |
 | Configurations swept | 5 for the full core (`dma`, `pio`, `sdsc`, `tight`, `noburst`); 4 for the driver, plus a processor slower than the card and one with no delay between bus accesses |
 | Bound SVA assertions | 28, plus 6 cover points |
 | Assertion fault injections | 7 — each required to be caught |
@@ -568,11 +568,31 @@ answers the CMD12 as illegal instead, and nothing is lost but the command.
 
 ## 7.4 Buffers and PIO
 
-Any buffer works. With the DMA a word-aligned buffer moves in one multi-block
-stream, and a misaligned one — which the DMA cannot address — goes a block at a
-time through a bounce buffer on the stack. Either way it must be memory the DMA
-master can reach. A transfer longer than `BLK_COUNT`'s 16 bits is issued in
-pieces.
+Any buffer works. With the DMA, a buffer the DMA can be given moves in one
+multi-block stream, and any other goes a block at a time through a bounce
+buffer on the stack. Either way it must be memory the DMA master can reach. A
+transfer longer than `BLK_COUNT`'s 16 bits is issued in pieces.
+
+The DMA can be given any word-aligned buffer for a write. For a read it depends
+on the processor: any word-aligned buffer where there is no data cache, and
+where there is one — a Nios II/f — only a buffer that starts on a cache line
+boundary, `NIOS2_DCACHE_LINE_SIZE` in `system.h`, which is 32 bytes:
+
+```c
+static alt_u8 sector[512] __attribute__((aligned(32)));
+```
+
+The reason is that the DMA master reads and writes memory, not the cache. The
+driver calls `alt_dcache_flush()` on the buffer before the DMA is given it, so
+the caller has no cache call to make: dirty lines are written back before a
+write to the card, and no cached line is left to hide what a read puts in
+memory. But a read buffer that shares its first or last cache line with
+something else is not safe after any flush — a store to the neighbour during
+the transfer brings the line back into the cache with the buffer's old bytes,
+and writing it back destroys what the card sent. So the DMA writes only into
+cache lines the buffer has to itself, and a 512-byte block that starts on a
+line is a whole number of them. Nothing else may touch the buffer until the
+transfer has ended.
 
 With `USE_DMA = 0` the driver moves every word through the `DATA` window while
 the transfer runs. It has to: on a write the sequencer reaches the data phase
@@ -620,16 +640,20 @@ r = alt_sdcard_transfer_status(&sdcard);   /* ALT_SDCARD_ERR_BUSY until it ends 
   the one the blocking call would have returned.
 - **What is refused.** `ALT_SDCARD_ERR_PARAM` in a build without the DMA, where
   the processor moves every word and there is nothing to hand back, and for a
-  buffer that is not word-aligned, which the blocking calls send through a
-  bounce buffer on their stack. Otherwise the start returns what the blocking
-  call returns before its first command: a change of card, no card, write
-  protection, a range past the end of the card. If no card is identified, the
-  start call identifies one first, and that part blocks.
+  buffer the DMA cannot be given (section 7.4: one that is not word-aligned,
+  or on a processor with a data cache a read into one that does not start on a
+  cache line), which the blocking calls send through a bounce buffer on their
+  stack. Otherwise the start returns what the blocking call returns before its
+  first command: a change of card, no card, write protection, a range past the
+  end of the card. If no card is identified, the start call identifies one
+  first, and that part blocks.
 - **While it runs**, every call that talks to the card — the block calls, a
   second start, `alt_sdcard_command`, `alt_sdcard_probe`, `alt_sdcard_check`,
   `alt_sdcard_poll` — returns `ALT_SDCARD_ERR_BUSY`. The buffer must stay valid
-  until it ends. `alt_sdcard_reset_datapath()` abandons it: the status then
-  reads `ALT_SDCARD_ERR_TIMEOUT`, and the callback is not called.
+  and untouched until it ends: it was flushed from the data cache at the start
+  call, and is the DMA's until the callback. `alt_sdcard_reset_datapath()`
+  abandons it: the status then reads `ALT_SDCARD_ERR_TIMEOUT`, and the callback
+  is not called.
 - **Chaining.** The callback may start the next transfer. Called from
   `alt_sdcard_transfer_status()`, that call still returns the result of the one
   that ended. Check `result` before starting another from the ISR: after a
@@ -757,8 +781,11 @@ for the processor — each register access is one Avalon-MM transfer, and nothin
 else moves simulated time. Two cards, one of each capacity class, can be swapped
 in the socket between calls or in the middle of one. It runs with and without the
 DMA and a card-detect switch, on a processor more than twice as slow as the
-card and on one with no delay between bus accesses, 112 checks each time, and it
-calls the FatFs glue the way FatFs does.
+card and on one with no delay between bus accesses, 118 checks each time, and it
+calls the FatFs glue the way FatFs does. One of the DMA builds models a
+processor data cache at its worst — every line the driver has not flushed is
+taken to be cached and dirty — and fails the run if the DMA is ever given such
+memory, or writes into a cache line the buffer shares with something else.
 
 Its first run found two faults every other suite had passed. The driver's
 power-up clocks were timed by a CPU loop rather than by anything the bus can
@@ -845,8 +872,10 @@ reasoning.
 - **No CMD12 for multi-block writes** beyond the `0xFD` stop token, which is
   what the specification requires; there is no `AUTO_STOP` equivalent issuing a
   separate command on the write side.
-- **Non-blocking transfers need the DMA** and a word-aligned buffer, and there
-  is one at a time per controller. Without the DMA every call blocks.
+- **Non-blocking transfers need the DMA** and a buffer the DMA can be given —
+  word-aligned, and for a read on a processor with a data cache, starting on a
+  cache line — and there is one at a time per controller. Without the DMA
+  every call blocks.
 - **`DMA_CTRL` defines only contiguous mode.** The field exists so a descriptor
   mode could be added as a reserved encoding rather than an ABI break.
 - **No erase, no lock/unlock, no SDIO.** The FatFs glue does not implement

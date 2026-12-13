@@ -57,11 +57,21 @@
  * BUFFERS
  * ---------------------------------------------------------------------------
  * FatFs reads and writes its own sector window and, for large transfers, the
- * application's buffer directly. The driver moves a word-aligned buffer through
- * the DMA in one multi-block stream and anything else a block at a time through
- * a bounce buffer, so no buffer is refused - but with the DMA every one of them
+ * application's buffer directly. The driver moves a buffer the DMA can be given
+ * in one multi-block stream and anything else a block at a time through a
+ * bounce buffer, so no buffer is refused - but with the DMA every one of them
  * must be memory the DMA master can reach. That includes the FATFS and FIL
  * objects, which carry the windows.
+ *
+ * What the DMA can be given is in the driver's header, under BLOCK ACCESS. On
+ * a processor with a data cache a READ needs a buffer that starts on a cache
+ * line, and the windows, which sit part-way through their objects, as a rule
+ * do not. So a window is read through the bounce buffer - one sector, one
+ * command, as it would have been anyway, plus a copy. The buffer worth
+ * aligning is the application's own, for f_read() calls of whole sectors: on
+ * a cache line (NIOS2_DCACHE_LINE_SIZE) those stay a single multi-block
+ * stream. Writes go to the DMA from any word-aligned buffer. The driver does
+ * the cache flushing; there is none to do here.
  * ===========================================================================*/
 
 #include <string.h>

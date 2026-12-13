@@ -65,14 +65,23 @@ static void check(const char *what, int cond)
     }
 }
 
-/* Word-aligned, and static so the DMA can reach them (see sim_main.cpp). */
-static alt_u32 wbuf[MAX_BLOCKS * BLOCK / 4];
-static alt_u32 rbuf[MAX_BLOCKS * BLOCK / 4];
+/* Static so the DMA can reach them (see sim_main.cpp), and aligned to a cache
+ * line, which is what an application on a processor with a data cache has to
+ * do for the DMA to read into its buffer directly - see THE DATA CACHE there.
+ * 32 bytes is a Nios II/f's line; the builds with no cache need only the word
+ * alignment this also gives. */
+#define LINE_ALIGNED  __attribute__((aligned(32)))
 
+static alt_u32 wbuf[MAX_BLOCKS * BLOCK / 4] LINE_ALIGNED;
+static alt_u32 rbuf[MAX_BLOCKS * BLOCK / 4] LINE_ALIGNED;
+
+/* The tests' own stores into a buffer and loads from one are reported to the
+ * modelled cache by hand; memcpy, memset and memcmp report themselves. */
 static void fill(alt_u32 *buf, alt_u32 blocks, alt_u8 seed)
 {
     alt_u8 *p = (alt_u8 *)buf;
     alt_u32 i;
+    sim_cpu_writes(buf, blocks * BLOCK);
     for (i = 0; i < blocks * BLOCK; i++)
         p[i] = (alt_u8)(seed + i * 7u + (i >> 9));
 }
@@ -83,6 +92,7 @@ static void fill(alt_u32 *buf, alt_u32 blocks, alt_u8 seed)
 static int on_card(int which, alt_u32 block, const alt_u8 *p, alt_u32 blocks)
 {
     alt_u32 i;
+    sim_cpu_reads(p, blocks * BLOCK);
     for (i = 0; i < blocks * BLOCK; i++)
         if (sim_card_peek(which, block * BLOCK + i) != p[i]) return 0;
     return 1;
@@ -416,6 +426,7 @@ static void test_misaligned(void)
     fresh_card(SIM_CARD_HC);
     sim_budget("misaligned", 20000000);
 
+    sim_cpu_writes(raw, sizeof raw);
     for (i = 0; i < 3 * BLOCK; i++) raw[1 + i] = (alt_u8)(0x80u + i * 13u);
 
     r = alt_sdcard_write_blocks(&sdcard, 400u, raw + 1, 3);
@@ -428,6 +439,50 @@ static void test_misaligned(void)
     check("a misaligned read returns them, and nothing outside its buffer moved",
           r == ALT_SDCARD_OK && memcmp(back + 1, raw + 1, 3 * BLOCK) == 0 &&
           back[0] == 0u && back[3 * BLOCK + 1] == 0u);
+}
+
+/* A buffer the DMA can address and still must not be let loose on: word
+ * aligned, but starting four bytes into a cache line, so its first and last
+ * lines are shared with whatever lies either side of it.
+ *
+ * Writing FROM it is safe on any processor once it has been flushed: the DMA
+ * only reads memory, and a neighbour touching the shared lines meanwhile
+ * cannot change the buffer's bytes there. Reading INTO it is not, where the
+ * processor has a data cache - a neighbour's store brings the shared line back
+ * into the cache with the buffer's old contents, and writes them over what the
+ * DMA delivered. So there the driver must take such a read through its own
+ * buffer, a block at a time, as it does a byte-misaligned one; a processor
+ * with no cache has no such problem, and gets it in one stream. */
+static void test_cache_lines(void)
+{
+    /* One word in front of the three blocks and one behind. */
+    static alt_u32 raw [1 + 3 * BLOCK / 4 + 1] LINE_ALIGNED;
+    static alt_u32 back[1 + 3 * BLOCK / 4 + 1] LINE_ALIGNED;
+    alt_u32 cmds, wr_cmds, rd_cmds;
+    int     r;
+
+    printf("  -- a word-aligned buffer that starts inside a cache line --\n");
+    fresh_card(SIM_CARD_HC);
+    sim_budget("cache lines", 20000000);
+
+    fill(raw + 1, 3, 0xC5);
+
+    cmds = sdcard.cmd_count;
+    r = alt_sdcard_write_blocks(&sdcard, 420u, raw + 1, 3);
+    wr_cmds = sdcard.cmd_count - cmds;
+    check("a write from a buffer that starts inside a cache line lands, in one stream",
+          r == ALT_SDCARD_OK && wr_cmds == 1u &&
+          on_card(SIM_CARD_HC, 420u, (alt_u8 *)(raw + 1), 3));
+
+    memset(back, 0, sizeof back);
+    cmds = sdcard.cmd_count;
+    r = alt_sdcard_read_blocks(&sdcard, 420u, back + 1, 3);
+    rd_cmds = sdcard.cmd_count - cmds;
+    check("a read into one returns the data, and nothing outside the buffer moved",
+          r == ALT_SDCARD_OK && memcmp(back + 1, raw + 1, 3 * BLOCK) == 0 &&
+          back[0] == 0u && back[1 + 3 * BLOCK / 4] == 0u);
+    check("...a block at a time where the DMA would share cache lines with the buffer's neighbours, in one stream otherwise",
+          rd_cmds == ((sim_cfg_dma() && sim_cfg_dcache()) ? 3u : 1u));
 }
 
 /* BLK_COUNT is 16 bits, so long transfers go in pieces. */
@@ -969,6 +1024,29 @@ static void test_nonblocking(void)
     check("a misaligned buffer is refused by the non-blocking calls, not bounced",
           r == ALT_SDCARD_ERR_PARAM);
 
+    /* A word-aligned buffer that starts inside a cache line - see
+     * test_cache_lines(). The blocking read takes it through the driver's own
+     * buffer where there is a data cache; a non-blocking one has no such
+     * buffer to offer, so there it is refused like a misaligned one. A write
+     * from it needs nothing of the kind, and is taken on any processor. */
+    nb_calls = 0;
+    r = alt_sdcard_read_blocks_start(&sdcard, 800u, rbuf + 1, 1u, nb_done, 0);
+    if (r == ALT_SDCARD_OK) other_work(1000000);
+    check("a non-blocking read into a buffer that starts inside a cache line is refused where there is a data cache",
+          !dma ? r == ALT_SDCARD_ERR_PARAM
+               : sim_cfg_dcache() ? (r == ALT_SDCARD_ERR_PARAM && nb_calls == 0)
+                                  : (r == ALT_SDCARD_OK && nb_calls == 1
+                                     && nb_result == ALT_SDCARD_OK));
+
+    fill(wbuf + 1, 1u, 0x2E);
+    nb_calls = 0;
+    r = alt_sdcard_write_blocks_start(&sdcard, 830u, wbuf + 1, 1u, nb_done, 0);
+    if (r == ALT_SDCARD_OK) other_work(1000000);
+    check("...and a non-blocking write from one is not: the DMA only reads it",
+          dma ? (r == ALT_SDCARD_OK && nb_calls == 1 && nb_result == ALT_SDCARD_OK
+                 && on_card(SIM_CARD_HC, 830u, (alt_u8 *)(wbuf + 1), 1u))
+              : r == ALT_SDCARD_ERR_PARAM);
+
     /* A card swapped before the start: seen by the switch, where there is one,
      * or by the new card - still in SD mode - not answering. */
     swap_to(SIM_CARD_SC);
@@ -1149,6 +1227,7 @@ int driver_tests(void)
     test_retries();
     test_range();
     test_misaligned();
+    test_cache_lines();
     test_split();
     test_removal();
     test_swap();
@@ -1237,6 +1316,15 @@ int driver_tests(void)
                                 && 2u * per_word <= 3u * access)));
         }
     }
+
+    /* Everything above, seen from the modelled data cache: the DMA master was
+     * never handed memory the cache could still have been holding. Zero in a
+     * build with no cache, where there is nothing to hold it. The first
+     * offence was reported where it happened. */
+    printf("  -- data cache %s: %u DMA accesses to memory it could still hold --\n",
+           sim_cfg_dcache() ? "modelled" : "absent", sim_dcache_faults());
+    check("the DMA only ever used memory the driver had flushed, and only wrote into cache lines the buffer owned",
+          sim_dcache_faults() == 0u);
 
     printf("  === %d checks, %d failures ===\n", checks_run, checks_fail);
     if (checks_fail == 0) printf("  *** PASS ***\n");

@@ -57,6 +57,20 @@ void     sim_card_set_prog_bytes(int which, unsigned byte_times);
 /* Configuration of this build. */
 int      sim_cfg_dma(void);
 int      sim_cfg_card_detect(void);
+/* The line size of the processor's data cache in bytes, 0 where this build's
+ * processor has none. It is what tb/driver/stubs/system.h tells the driver. */
+int      sim_cfg_dcache(void);
+
+/* The processor's data cache, in the builds that model one - see THE DATA
+ * CACHE in sim_main.cpp. The harness cannot watch the processor's own loads
+ * and stores, so the code that makes them says so: the driver's and the tests'
+ * memcpy, memset and memcmp are routed through these by sim_string.h, and the
+ * tests call them for the buffers they fill or compare by hand. Both do
+ * nothing in a build with no cache. */
+void     sim_cpu_reads(const void *p, unsigned long bytes);
+void     sim_cpu_writes(const void *p, unsigned long bytes);
+/* DMA accesses to memory the cache could still have been holding. */
+unsigned sim_dcache_faults(void);
 
 /* Time. */
 unsigned long long sim_cycles(void);

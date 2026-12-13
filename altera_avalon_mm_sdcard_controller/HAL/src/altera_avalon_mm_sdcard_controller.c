@@ -13,6 +13,8 @@
 
 #include "altera_avalon_mm_sdcard_controller.h"
 #include "sys/alt_irq.h"
+#include "sys/alt_cache.h"
+#include "system.h"
 
 /* Version of the hardware this driver was written against. The major number
  * must match; a newer minor is accepted, because minor revisions do not move
@@ -46,6 +48,89 @@
 #define MAX_BLOCKS_PER_TRANSFER \
     ((ALT_SDCARD_MAX_BLOCKS_PER_TRANSFER) > 0xFFFFu ? 0xFFFFu \
                                                     : (ALT_SDCARD_MAX_BLOCKS_PER_TRANSFER))
+
+/* -------------------------------------------------------------------------
+ * The DMA and the processor's data cache.
+ *
+ * The DMA master is a second bus master. It reads and writes MEMORY, and a
+ * Nios II/f with a data cache keeps part of memory somewhere else: in cache
+ * lines the processor writes back only when it needs the room. So a buffer
+ * handed to the DMA untouched goes wrong in both directions.
+ *
+ *   A WRITE to the card sends what is in memory - not the bytes the caller
+ *   stored a moment ago, if those are still in a dirty line.
+ *
+ *   A READ from the card lands in memory - where the processor does not look
+ *   while it still holds an older copy of the line, and where a dirty copy,
+ *   written back later, replaces what the card sent.
+ *
+ * The cure for both is the one the HAL provides: alt_dcache_flush() over the
+ * buffer BEFORE the transfer, which writes back every dirty line it touches
+ * and drops them all from the cache. After that the processor's next access
+ * reloads from memory, so nothing has to be done once the transfer ends -
+ * provided nobody touches the buffer while it runs, which is the caller's
+ * side of the bargain (see the header).
+ *
+ * A flush is enough for a write at any alignment. It is NOT enough for a read
+ * into a buffer that shares its first or last cache line with something else.
+ * That something is not the caller's to keep still: beside a buffer on the
+ * stack it is the stack frame of whoever is waiting for the transfer, this
+ * driver's polling loop included. One store there brings the shared line back
+ * into the cache - with the OLD contents of the buffer's part of it - and
+ * marks it dirty; whenever it is written back, the bytes the DMA put there
+ * are gone. No flush afterwards can repair that; it is the flush that would
+ * do the writing back.
+ *
+ * So the DMA is only ever let write into whole cache lines:
+ *
+ *   - a caller's read buffer goes to the DMA directly only if it starts on a
+ *     line boundary. Blocks are 512 bytes and a line divides that, so such a
+ *     buffer owns every line it touches. Any other read goes through the
+ *     bounce buffer, as a byte-misaligned one always did; the non-blocking
+ *     read, which has no bounce buffer, refuses it.
+ *   - the driver's own DMA buffers - the bounce buffer, and the sixteen bytes
+ *     a card register is read into - are carved out of slightly larger arrays
+ *     so that they start on a line and no other variable shares their last.
+ *
+ * DMA_ALIGN is that boundary. Without a data cache it is the word alignment
+ * the DMA has always needed, the flush is an empty function in the HAL, and
+ * nothing here changes what the driver does.
+ * ---------------------------------------------------------------------- */
+#if defined(NIOS2_DCACHE_SIZE) && (NIOS2_DCACHE_SIZE > 0)
+#if (NIOS2_DCACHE_LINE_SIZE < 4) || (512 % NIOS2_DCACHE_LINE_SIZE) != 0
+#error "the driver assumes a data cache line of at least a word that divides a 512-byte block"
+#endif
+#define DMA_ALIGN  ((alt_u32)NIOS2_DCACHE_LINE_SIZE)
+#else
+#define DMA_ALIGN  4u
+#endif
+
+/* `n` bytes rounded up to whole lines, and the size of an array to carve a
+ * buffer of that many out of, wherever the compiler happens to put it. */
+#define DMA_ROUND(n)    (((n) + DMA_ALIGN - 1u) & ~(DMA_ALIGN - 1u))
+#define DMA_STORAGE(n)  (DMA_ROUND(n) + DMA_ALIGN - 1u)
+
+/* The first line boundary inside `raw`, an array of DMA_STORAGE(n) bytes. */
+static alt_u8 *dma_carve(alt_u8 *raw)
+{
+    return (alt_u8 *)(((uintptr_t)raw + DMA_ALIGN - 1u)
+                      & ~(uintptr_t)(DMA_ALIGN - 1u));
+}
+
+/* May the DMA work on the caller's buffer itself? Reading from it, any word
+ * boundary will do; writing into it, only the start of a cache line. */
+static int dma_direct(const void *buf, int writing)
+{
+    return ((uintptr_t)buf & ((writing ? 4u : DMA_ALIGN) - 1u)) == 0u;
+}
+
+/* Hand `bytes` at `buf` to the DMA: out of the data cache, dirty lines written
+ * back first. Without the DMA the processor moves the data itself and the
+ * cache is exactly where it should be. */
+static void dma_flush(alt_sdcard_dev *dev, void *buf, alt_u32 bytes)
+{
+    if (dev->use_dma) alt_dcache_flush(buf, bytes);
+}
 
 static alt_sdcard_dev *instances[ALT_SDCARD_MAX_INSTANCES];
 
@@ -398,9 +483,17 @@ static int pio_write(alt_sdcard_dev *dev, const alt_u8 *src, alt_u32 words)
  * ---------------------------------------------------------------------- */
 static int read_reg16(alt_sdcard_dev *dev, alt_u8 index, alt_u8 *out16)
 {
-    alt_u32 buf[4];
+    /* On the stack, where the DMA can reach it - and carved so the cache line
+     * the DMA writes into holds nothing else. A plain sixteen-byte array here
+     * shared its line with this function's other variables and the frames of
+     * everything it calls, which are written all the while the DMA works. */
+    alt_u8  raw[DMA_STORAGE(16u)];
+    alt_u8 *buf = dma_carve(raw);
     alt_u32 st, attempt;
     int     r;
+
+    /* Once, not once an attempt: nothing touches the line between them. */
+    dma_flush(dev, buf, DMA_ROUND(16u));
 
     for (attempt = 0; ; attempt++) {
         ALT_SDCARD_WR(dev->base, ALT_SDCARD_BLK_SIZE_OFST, 16);
@@ -409,7 +502,7 @@ static int read_reg16(alt_sdcard_dev *dev, alt_u8 index, alt_u8 *out16)
 
         issue(dev, index, 0, ALT_SDCARD_RESP_R1, ALT_SDCARD_CMD_DATA_EN_MSK);
 
-        if (!dev->use_dma) (void)pio_read(dev, (alt_u8 *)buf, 4);
+        if (!dev->use_dma) (void)pio_read(dev, buf, 4);
 
         r = complete(dev, 0, 0, &st);
 
@@ -958,6 +1051,11 @@ static int transfer_retried(alt_sdcard_dev *dev, alt_u32 block, void *buf,
     alt_u32 attempt;
     int     r, retry;
 
+    /* The buffer leaves the data cache before the DMA is given it - see THE
+     * DMA AND THE PROCESSOR'S DATA CACHE above. Once covers every attempt:
+     * the caller is waiting in here, and nothing else may touch the buffer. */
+    dma_flush(dev, buf, 512u * count);
+
     for (attempt = 0; ; attempt++) {
         r = transfer_once(dev, block, buf, count, writing, &retry);
         if (r == ALT_SDCARD_OK) return r;
@@ -972,12 +1070,18 @@ static int transfer_retried(alt_sdcard_dev *dev, alt_u32 block, void *buf,
     return r;
 }
 
-/* A misaligned buffer through the DMA, a block at a time via a bounce buffer.
- * Separate so its 512 bytes of stack are paid only by callers who need it. */
+/* A buffer the DMA cannot be given through the DMA all the same, a block at
+ * a time via a bounce buffer: one that is not word-aligned, and a read into
+ * one that does not start on a cache line. Separate so its block of stack is
+ * paid only by callers who need it. The bounce buffer is carved to own its
+ * cache lines, and transfer_retried() flushes it before every block - after
+ * the copy in for a write, and after the previous block's copy out for a
+ * read, which left it in the cache. */
 static int transfer_bounced(alt_sdcard_dev *dev, alt_u32 block, alt_u8 *buf,
                             alt_u32 count, int writing)
 {
-    alt_u32 bounce[128];
+    alt_u8  raw[DMA_STORAGE(512u)];
+    alt_u8 *bounce = dma_carve(raw);
     alt_u32 i;
     int     r;
 
@@ -1014,8 +1118,10 @@ static int transfer(alt_sdcard_dev *dev, alt_u32 block, void *buf,
 
     /* The DMA moves whole 32-bit words and cannot address a misaligned buffer
      * - the hardware would silently word-align it and the data would go
-     * somewhere the caller did not ask for. */
-    if (dev->use_dma && (((uintptr_t)buf & 3u) != 0u))
+     * somewhere the caller did not ask for. And on a processor with a data
+     * cache it may not write into a buffer that starts part-way through a
+     * cache line, whatever it can address. */
+    if (dev->use_dma && !dma_direct(buf, writing))
         return transfer_bounced(dev, block, (alt_u8 *)buf, count, writing);
 
     while (count) {
@@ -1170,9 +1276,10 @@ static int transfer_start(alt_sdcard_dev *dev, alt_u32 block, void *buf,
     if (dev->async.running) return ALT_SDCARD_ERR_BUSY;
 
     /* Without the DMA the processor moves every word and has nothing to hand
-     * back; a misaligned buffer needs the bounce buffer transfer() keeps on
-     * its stack, which does not outlive this call. */
-    if (!dev->use_dma || (((uintptr_t)buf & 3u) != 0u)) return ALT_SDCARD_ERR_PARAM;
+     * back; a buffer the DMA cannot be given - misaligned, or a read into one
+     * that starts inside a cache line - needs the bounce buffer transfer()
+     * keeps on its stack, which does not outlive this call. */
+    if (!dev->use_dma || !dma_direct(buf, writing)) return ALT_SDCARD_ERR_PARAM;
 
     /* The same checks transfer() makes, identification included. */
     r = ensure_ready(dev);
@@ -1197,7 +1304,13 @@ static int transfer_start(alt_sdcard_dev *dev, alt_u32 block, void *buf,
      * an interrupt in between take that for this transfer's end. And the
      * interrupt is enabled last, so an end latched in the meantime raises it
      * the moment it is. The issue itself may wait for the core, so only what
-     * follows it holds the interrupts off. */
+     * follows it holds the interrupts off.
+     *
+     * The whole buffer leaves the data cache first, here and only here: the
+     * pieces and retries that follow are issued from the ISR, which is no
+     * place to walk a buffer of any size, and need nothing more - the caller
+     * leaves the buffer alone until the transfer has ended. */
+    dma_flush(dev, buf, 512u * count);
     async_piece(dev);
     ctx = alt_irq_disable_all();
     dev->async.running = 1;
