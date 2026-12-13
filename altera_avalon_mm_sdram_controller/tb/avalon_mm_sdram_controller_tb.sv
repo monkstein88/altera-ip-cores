@@ -312,6 +312,32 @@ module avalon_mm_sdram_controller_tb #(
     always_ff @(posedge clk)
         if (reset_n && za_valid) rd_q.push_back(za_data);
 
+    // ---- pending reads -----------------------------------------------------
+    // Reads the master has had accepted and not yet had answered. This is the
+    // quantity the component advertises a ceiling for in its _hw.tcl
+    // (maximumPendingReadTransactions) and the one Platform Designer sizes the
+    // slave agent's response FIFO from, so it is counted the way that FIFO
+    // counts: a read is pending from the edge that accepts it until the edge
+    // that samples its readdatavalid.
+    //
+    // The ceiling is structural. An accepted read is in exactly one of three
+    // places - the command buffer (FIFO_DEPTH entries), the read pipeline
+    // (one bit per cycle of CAS_LAT + RD_EXTRA_LAT, plus the capture stage)
+    // or the output register behind za_valid - and all three can be full at
+    // once, which is what t_pending_reads arranges.
+    localparam int MAX_PEND_RD = FIFO_DEPTH + (CAS_LAT + RD_EXTRA_LAT + 1) + 1;
+
+    int  pend_rd, pend_rd_peak;
+    wire rd_accept = az_cs && !az_rd_n && !za_waitrequest;
+    always @(posedge clk) begin
+        if (!reset_n) begin
+            pend_rd = 0;
+        end else begin
+            pend_rd = pend_rd + int'(rd_accept) - int'(za_valid);
+            if (pend_rd > pend_rd_peak) pend_rd_peak = pend_rd;
+        end
+    end
+
     // =====================================================================
     // Scoreboard
     // =====================================================================
@@ -405,7 +431,20 @@ module avalon_mm_sdram_controller_tb #(
             while (!accepted) begin
                 #(CLK_NS - 0.2);        // just before the edge that samples us
                 accepted = !za_waitrequest;
-                #0.2;                   // now just after it
+                // Now just after it - and found by waiting for the edge, not
+                // by adding 0.2 ns. CLK_NS is a real, and the clock generator
+                // and this loop round it to the time precision separately: at
+                // 143 MHz the clock's period comes out at 6.994 ns and this
+                // loop's at 6.993, so a stream of back-to-back commands crept
+                // one picosecond a cycle towards the edge behind it and, after
+                // a hundred or so, across it. From then on a command could be
+                // presented and withdrawn between two edges - counted here as
+                // issued and never seen by the controller. t_pending_reads is
+                // the first test both long enough to drift that far and
+                // exact enough to notice: it got 55 answers to 56 reads, with
+                // the controller having accepted 55. The delay above only has
+                // to land before the edge; this is what keeps the phase.
+                @(posedge clk); #0.1;
             end
             avm_idle();
         end
@@ -821,6 +860,48 @@ module avalon_mm_sdram_controller_tb #(
         end
     endtask
 
+    // 8b. The most reads the slave ever holds must be the number its _hw.tcl
+    //     advertises. Avalon makes that the SLAVE's promise: it has to raise
+    //     waitrequest before the count can pass maximumPendingReadTransactions,
+    //     and the interconnect sizes its response FIFO from the figure. Nothing
+    //     else in this testbench reaches the ceiling - streaming into an open
+    //     row runs one in, one out, and never fills the command buffer - so
+    //     the declaration was once a number nobody had measured, and it was
+    //     one short of this, with the RD_EXTRA_LAT term missing altogether.
+    //
+    //     Two phases, one unbroken stream of reads. Reads that each need a row
+    //     closed and another opened in the SAME bank take several cycles apiece
+    //     while the master offers one a cycle, so the buffer fills and stays
+    //     full. Then reads into the one row left open: the buffer is still
+    //     full, the controller now takes one a cycle, and the pipeline behind
+    //     it fills as well. That is every place a read can be, occupied.
+    //
+    //     The peak is printed as well as checked. run_sim.sh collects that line
+    //     from every configuration and holds the _hw.tcl against it, which is
+    //     the half of the claim a simulation of the RTL alone cannot make.
+    task automatic t_pending_reads;
+        int i, n_slow, n_fast;
+        begin
+            start_test("pending reads reach the advertised ceiling and stop there");
+            quiesce();
+            rd_q.delete();
+            pend_rd_peak = 0;
+            n_slow = 2 * FIFO_DEPTH + 8;
+            n_fast = 2 * FIFO_DEPTH + 16;
+            for (i = 0; i < n_slow; i++) avm_read_issue(mk_addr(0, 700 + i, 0));
+            for (i = 0; i < n_fast; i++)
+                avm_read_issue(mk_addr(0, 700 + n_slow - 1, i % (1 << COL_BITS)));
+            settle(8 * FIFO_DEPTH + 64);
+            chk_eq(pend_rd_peak, MAX_PEND_RD,
+                   "peak pending reads (FIFO_DEPTH + CAS_LAT + RD_EXTRA_LAT + 2)");
+            chk_eq(rd_q.size(), n_slow + n_fast,
+                   "reads answered after the buffer and pipeline were both full");
+            $display("  pending reads: peak %0d  FIFO_DEPTH=%0d CAS_LAT=%0d RD_EXTRA_LAT=%0d",
+                     pend_rd_peak, FIFO_DEPTH, CAS_LAT, RD_EXTRA_LAT);
+            rd_q.delete();
+        end
+    endtask
+
     // 9. Refresh must keep happening, and must not be starved by traffic.
     //    A controller that only refreshes when idle loses data under load,
     //    months later, on a warm board.
@@ -1116,6 +1197,7 @@ module avalon_mm_sdram_controller_tb #(
         t_top_column_bit();
         t_streaming_backpressure();
         t_read_ordering();
+        t_pending_reads();
         t_refresh_under_load();
         t_reset_recovery();
         t_reset_in_every_state();

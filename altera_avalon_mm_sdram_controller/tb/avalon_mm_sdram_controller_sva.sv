@@ -145,6 +145,25 @@ module avalon_mm_sdram_controller_sva #(
         else if (!c_rd && za_valid)       rd_owed <= rd_owed - 1;
     end
 
+    // Reads owed to the MASTER: accepted on Avalon and not yet answered. Not
+    // the same thing as rd_owed, which only starts counting once the READ
+    // reaches the device - a read can sit in the command buffer for as long as
+    // a row change or a refresh takes, and it is pending the whole time.
+    // Counted as the interconnect's response FIFO counts it: from the edge
+    // that accepts the read to the edge that samples its readdatavalid.
+    logic rd_acc;
+    assign rd_acc = az_cs && !az_rd_n && !za_waitrequest;
+    int unsigned rd_pend;
+    always_ff @(posedge clk or negedge reset_n) begin
+        if (!reset_n) rd_pend <= 0;
+        else          rd_pend <= rd_pend + 32'(rd_acc) - 32'(za_valid);
+    end
+
+    // An accepted read is in the command buffer, in the read pipeline (one
+    // stage per cycle of CAS_LAT + RD_EXTRA_LAT, plus the capture stage) or in
+    // the output register, and nowhere else.
+    localparam int MAX_PEND_RD = FIFO_DEPTH + (CAS_LAT + RD_EXTRA_LAT + 1) + 1;
+
     // =====================================================================
     // AVALON - the slave has to be usable, not merely correct
     // =====================================================================
@@ -165,6 +184,15 @@ module avalon_mm_sdram_controller_sva #(
     // master, which is the classic way a memory controller corrupts a system
     // while returning perfectly good data.
     a_rdv_is_owed: assert property (za_valid |-> rd_owed > 0);
+
+    // The slave may never hold more reads than it advertises. Avalon puts
+    // this on the slave: it must raise waitrequest before the count passes
+    // maximumPendingReadTransactions, because the interconnect sizes its
+    // response FIFO from that figure and does not expect to be overrun. The
+    // _hw.tcl derives the figure from the same three parameters; run_sim.sh
+    // holds the two against each other, since nothing in this file can see a
+    // Tcl script.
+    a_pending_reads_bounded: assert property (rd_pend <= MAX_PEND_RD);
 
     // Every read issued to the device must come back, and keep coming back.
     //
@@ -320,5 +348,10 @@ module avalon_mm_sdram_controller_sva #(
 
     // Back-to-back column commands - the streaming case.
     c_back_to_back_col: cover property (c_col ##1 c_col);
+
+    // The ceiling was reached, not merely respected: command buffer, read
+    // pipeline and output register all full at once. Without this the bound
+    // above could be any number at all above the truth and still pass.
+    c_pending_reads_at_ceiling: cover property (rd_pend == MAX_PEND_RD);
 
 endmodule

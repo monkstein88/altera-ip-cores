@@ -420,6 +420,7 @@ proc elaborate {} {
     set hz   [get_parameter_value CLK_RATE_HZ]
     set cas  [get_parameter_value CAS_LAT]
     set fifo [get_parameter_value FIFO_DEPTH]
+    set rdx  [get_parameter_value RD_EXTRA_LAT]
 
     set_parameter_value ADDR_W [expr {$row + $col + $bank}]
 
@@ -437,11 +438,22 @@ proc elaborate {} {
                      T_MRD_PS T_MRD_NS  T_RFC_PS T_RFC_NS} {
         set_parameter_value $ps [expr {round([get_parameter_value $ns] * 1000.0)}]
     }
-    # How many reads the master may have outstanding: everything the command
-    # buffer holds, plus everything already in the device's CAS pipeline. The
-    # slave stops accepting beyond that, so advertising more would only invite
-    # the interconnect to pipeline deeper than the core can absorb.
-    set_interface_property s1 maximumPendingReadTransactions [expr {$fifo + $cas + 1}]
+    # How many reads the master may have outstanding. An accepted read is in
+    # one of three places, and all three can be full at once:
+    #
+    #   the command buffer                          FIFO_DEPTH
+    #   the read pipeline (rd_pipe in the HDL):     CAS_LAT + RD_EXTRA_LAT + 1
+    #     READ issued, data not yet captured
+    #   the output register behind readdatavalid    1
+    #
+    # The slave stops accepting beyond that, so advertising more would only
+    # invite the interconnect to pipeline deeper than the core can absorb. And
+    # advertising less breaks the one promise Avalon asks of the slave here -
+    # which this did, as FIFO_DEPTH + CAS_LAT + 1: the output register and
+    # RD_EXTRA_LAT were both missing, so it was one short at the defaults and
+    # four short at RD_EXTRA_LAT = 3. The testbench now measures the peak and
+    # simulation/check_hw_tcl.tcl holds this line against it.
+    set_interface_property s1 maximumPendingReadTransactions [expr {$fifo + $cas + $rdx + 2}]
 }
 
 # =======================================================================

@@ -396,7 +396,7 @@ altera_avalon_mm_sdram_controller/
 ├── altera_avalon_mm_sdram_controller.qprs      device presets
 ├── rtl/                the controller
 ├── tb/                 testbench, assertions, device model, timing checker
-├── simulation/         Verilator regression, Questa flow
+├── simulation/         Verilator regression, Questa flow, `_hw.tcl` check
 ├── benchmark/          the ruler - measures Intel's core and the custom core
 ├── doc/                user guide and block diagrams, Markdown and PDF
 └── example/            four board demonstrations
@@ -411,9 +411,9 @@ altera_avalon_mm_sdram_controller/
 
 | Flow | Covers | Result |
 |---|---|---|
-| [`simulation/verilator/run_sim.sh`](simulation/verilator/run_sim.sh) | Lint of RTL, checker and model; timing-checker self-test; testbench across 19 configurations including three clock rates, all three supplied parts and the refresh-credit stress mode; lint in 4 geometries; Quartus Analysis & Synthesis | 28 checks, 168 per configuration and 15 for the stress mode |
-| [`tb/`](tb) | 168 checks per configuration, on the command stream as well as the data | Passing |
-| [`simulation/questa/run_sim.tcl`](simulation/questa/run_sim.tcl) | Fifteen of those configurations — its `run_one` has no argument for the read-capture or turnaround knobs, so the four that exercise those run under Verilator only — plus code coverage and assertion non-vacuity | 23 assertion instances, **none vacuous** |
+| [`simulation/verilator/run_sim.sh`](simulation/verilator/run_sim.sh) | Lint of RTL, checker and model; timing-checker self-test; testbench across 19 configurations including three clock rates, all three supplied parts and the refresh-credit stress mode; the `_hw.tcl`'s `maximumPendingReadTransactions` held against the peak the testbench measured; lint in 4 geometries; Quartus Analysis & Synthesis | 29 checks, 170 per configuration and 15 for the stress mode |
+| [`tb/`](tb) | 170 checks per configuration, on the command stream as well as the data | Passing |
+| [`simulation/questa/run_sim.tcl`](simulation/questa/run_sim.tcl) | Fifteen of those configurations — its `run_one` has no argument for the read-capture or turnaround knobs, so the four that exercise those run under Verilator only — plus code coverage and assertion non-vacuity | 24 assertion instances, **none vacuous** |
 | [`benchmark/`](benchmark/README.md) | Throughput against the core being replaced | Passing |
 | [`example/de10_lite_rtl`](example/de10_lite_rtl/README.md) | DE10-Lite board demonstration, 9 phases | 61 checks in simulation, **8/8 scenarios on the board** |
 | [`example/de0_nano_rtl`](example/de0_nano_rtl/README.md) | DE0-Nano board demonstration, same nine phases at the other part's geometry | 61 checks in simulation, **8/8 scenarios on the board** |
@@ -425,12 +425,12 @@ altera_avalon_mm_sdram_controller/
 | Hardware, DE0-Nano, Nios II | Byte enables, 32-bit width adaptation, from a CPU | **10/10 passing on silicon** |
 | Hardware, DE10-Lite | The same two, on the other part: 10-bit column, 64 MByte | **8/8 RTL and 10/10 Nios II on silicon** |
 
-Questa reports every one of the 23 assertion instances passing **non-vacuously**,
+Questa reports every one of the 24 assertion instances passing **non-vacuously**,
 which is the number that matters: an assertion that only ever passes because
 its antecedent never held has verified nothing while reporting green.
 
 Merged code coverage on the controller across the sweep: **95.1% statement,
-93.9% branch, 85.4% condition, 80.7% expression, 87.7% toggle, and 100% of FSM
+93.9% branch, 85.4% condition, 81.9% expression, 87.7% toggle, and 100% of FSM
 states and transitions** — 12 of 12 and 24 of 24. The transitions took work —
 reset asserted from each initialisation and refresh state had never been tried,
 and four of those states last a single cycle, so the reset instant has to be

@@ -20,6 +20,10 @@
 #      clock used to be a localparam in the testbench, so every expectation in
 #      it silently assumed 100 MHz - and the cycle counts the controller
 #      derives from nanoseconds are exactly what changes with it.
+#  3b. HOLD the _hw.tcl against what step 3 measured. The component file
+#      advertises how many reads the slave may have pending and the RTL
+#      decides how many it really holds; nothing compared the two, and they
+#      disagreed. Needs tclsh, and says so and moves on when there is none.
 #   4. LINT the RTL again in each swept geometry, which catches width and
 #      truncation faults that only appear at a particular geometry.
 #   5. SYNTHESISE, if a Quartus installation is visible. Analysis & Synthesis
@@ -224,6 +228,10 @@ SWEEP=(
     # window the other scenarios measure.
     "-GREFRESH_STRESS=1 -GREF_ROWS=106666"
 )
+# Each run prints the most reads it ever had pending, with the three parameters
+# that decide it. Step 3b holds the _hw.tcl against these.
+PEND="$BUILD/pending_reads.txt"
+: > "$PEND"
 for cfg in "${SWEEP[@]}"; do
     label="${cfg:-defaults}"
     dir="$BUILD/tb_$(echo "$label" | tr -cd 'A-Za-z0-9=' | tr '=' '_')"
@@ -241,10 +249,43 @@ for cfg in "${SWEEP[@]}"; do
     fi
     if OUT=$("$dir/tb" 2>&1) && grep -q "all tests passed" <<<"$OUT"; then
         ok "[$label] $(grep -oE '[0-9]+ checks passed, [0-9]+ failed' <<<"$OUT")"
+        sed -nE 's/^ *pending reads: peak ([0-9]+) +FIFO_DEPTH=([0-9]+) CAS_LAT=([0-9]+) RD_EXTRA_LAT=([0-9]+).*/\2 \3 \4 \1/p' \
+            <<<"$OUT" >> "$PEND"
     else
         bad "[$label]" "$(grep -E 'FAIL|VIOLATION|Assertion failed|MODEL ERROR' <<<"$OUT" | head -4)"
     fi
 done
+
+# -----------------------------------------------------------------------------
+# 3b. The component description, against what the sweep just measured
+#
+# The _hw.tcl tells Platform Designer how many reads the slave may have
+# pending, and the interconnect is built around the answer. It is a formula in
+# a Tcl file that no simulator reads, about a number only the RTL decides, and
+# it was wrong: one short at the defaults and four short at RD_EXTRA_LAT=3,
+# with every simulation flow green, because none of them could see it.
+#
+# check_hw_tcl.tcl runs the real elaboration callback with the Platform
+# Designer commands stubbed and compares what it sets with the peak each
+# configuration above reported - once per distinct FIFO_DEPTH, CAS_LAT and
+# RD_EXTRA_LAT, since those are the only parameters the figure depends on.
+#
+# Skipped, not failed, without tclsh: everything else here needs only
+# Verilator, and a missing interpreter is not a defect in the core. But the
+# skip is printed, because a check that silently did not run reads as a pass.
+# -----------------------------------------------------------------------------
+say ""
+say "== component: _hw.tcl against the pending reads the sweep measured =="
+if ! command -v tclsh >/dev/null 2>&1; then
+    echo "  SKIP  no tclsh in PATH (it runs the _hw.tcl elaboration callback)"
+else
+    sort -u -o "$PEND" "$PEND"
+    if OUT=$(tclsh "$ROOT/simulation/check_hw_tcl.tcl" "$PEND" 2>&1); then
+        ok "$(grep -E '^_hw\.tcl declares' <<<"$OUT")"
+    else
+        bad "_hw.tcl maximumPendingReadTransactions" "$(grep -E 'FAIL' <<<"$OUT")"
+    fi
+fi
 
 # -----------------------------------------------------------------------------
 # 4. Lint each swept geometry
