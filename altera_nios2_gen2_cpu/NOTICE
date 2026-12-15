@@ -1,0 +1,87 @@
+THIRD-PARTY IP - NOT UNDER THIS REPOSITORY'S MIT LICENCE
+========================================================
+
+This directory contains the Nios II gen2 processor, version 18.1, and the
+parts of Quartus Prime 18.1 Standard that generate its RTL, with the changes
+listed below.
+
+    Copyright (C) Altera Corporation / Intel Corporation, as stated in the
+    headers of the files.
+
+It is Intel's work, not this repository's author's. It is kept here because
+Quartus stopped shipping it: in 25.1 Standard, ip/altera/nios2_ip/ is empty and
+eperlcmd is gone, and quartus/common/misc/outdated_ip/ only marks the old
+versions as end-of-life. It was copied from an installed Quartus Prime 18.1
+Standard:
+
+    altera_nios2_gen2/        from ip/altera/nios2_ip/altera_nios2_gen2/
+    tools/sopc_builder_bin/   from quartus/sopc_builder/bin/
+                              (europa/, perl_lib/ and the .pm files only)
+    tools/linux64/            from quartus/linux64/
+                              (eperlcmd, libcrypto.so.1.0.0 and perl/lib/ only)
+
+LICENCE
+-------
+Use is governed by the terms in the headers of the files in this directory -
+the Intel Program License Subscription Agreement, the Intel FPGA IP License
+Agreement, or such other agreement as those headers reference. In substance
+those terms allow use only for programming logic devices made by Intel/Altera,
+and prohibit any other use that Intel has not separately licensed, including
+modification, reverse engineering and de-compiling.
+
+tools/linux64/ also contains two open-source components that Intel ships with
+Quartus, under their own licences: the OpenSSL 1.0.0 library (libcrypto) and
+the standard libraries of Perl 5.8.9. Quartus 18.1 carries their licence texts
+in licenses/quartus/ and quartus/linux64/perl/perl_lic.txt.
+
+The MIT licence in the repository root does NOT apply to this directory, and
+nothing here relicenses Intel's IP.
+
+CHANGES MADE HERE
+-----------------
+Compared file by file with Quartus Prime 18.1 Standard, 488 of the 496 files
+are identical. The other eight:
+
+Changed:
+    altera_nios2_gen2/altera_nios2_unit_hw.tcl
+        Finds the core's files next to itself instead of in the Quartus
+        installation, and runs the bundled eperlcmd (tools/linux64/eperl.sh)
+        with the bundled Perl 5.8.9 libraries, because newer Quartus versions
+        no longer ship eperlcmd. It also logs which copy it used.
+        Full difference: doc/orig/altera_nios2_unit_hw.tcl.diff
+
+    tools/sopc_builder_bin/europa/e_fsm.pm
+    tools/sopc_builder_bin/europa/e_lpm_altsyncram.pm
+    tools/sopc_builder_bin/europa/e_object.pm
+    tools/sopc_builder_bin/europa/e_ptf_slave_arbitration_module.pm
+    tools/sopc_builder_bin/wiz_utils.pm
+        Small edits that do not change what the core generates.
+        See doc/EUROPA-EDITS.md
+
+Added:
+    tools/linux64/eperl.sh
+        A short script that starts eperlcmd with the OpenSSL library next to it.
+    nios2_legacy.ipx
+        The index Platform Designer reads to find the component.
+
+The generator script, generate_rtl.epl, is Intel's original encrypted file.
+
+The RTL the generator writes is identical to what Quartus 18.1's own core
+writes, in every configuration checked; see verification/.
+
+WHAT IN THIS DIRECTORY IS *NOT* INTEL'S
+---------------------------------------
+These are the repository author's own work, under the repository's MIT licence:
+
+    tools/linux64/eperl.sh
+    verification/   the test scripts (the processor configurations in configs/
+                    were written by Platform Designer from Intel's component)
+    example/        a Platform Designer system that instantiates the core
+    doc/            except doc/orig/, which holds Intel's original hw.tcl files,
+                    and the code excerpts the documents quote
+    NOTICE          this file
+    README.md       the component's documentation
+
+The example contains no Intel source: Platform Designer generates Intel's RTL
+into the build tree when it is built, and that output remains Intel's under the
+terms above.

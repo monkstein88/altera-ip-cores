@@ -1,0 +1,64 @@
+--- altera_nios2_unit_hw.tcl  (Quartus 18.1)
++++ altera_nios2_unit_hw.tcl  (this core)
+@@ -1,4 +1,16 @@
+ package require -exact qsys 16.1
++
++# [nios2_legacy] Remember where this library lives so generation does not depend on
++# $QUARTUS_ROOTDIR/../ip/altera/nios2_ip (removed from Quartus >= 23.x).
++# Note: when loaded through an .ipx, [info script] may name the .ipx (library root),
++# not this file, so probe both locations.
++set ::NIOS2_LEGACY_SCRIPT_PATH [info script]
++set ::NIOS2_LEGACY_COMPONENT_DIR [file normalize [file dirname [info script]]]
++if { ![file isfile [file join $::NIOS2_LEGACY_COMPONENT_DIR generate_rtl.epl]] && \
++      [file isfile [file join $::NIOS2_LEGACY_COMPONENT_DIR altera_nios2_gen2 generate_rtl.epl]] } {
++    set ::NIOS2_LEGACY_COMPONENT_DIR [file join $::NIOS2_LEGACY_COMPONENT_DIR altera_nios2_gen2]
++}
++set ::NIOS2_LEGACY_TOOLS_DIR     [file normalize [file join $::NIOS2_LEGACY_COMPONENT_DIR .. tools]]
+ #-------------------------------------------------------------------------------
+ # [1] CORE MODULE ATTRIBUTES
+ #-------------------------------------------------------------------------------
+@@ -3618,13 +3630,13 @@
+     set simulation_dir          "$output_directory"
+     set processor_config_file   "$output_directory/${output_name}_processor_configuration.pl"
+     set QUARTUS_ROOTDIR         "$env(QUARTUS_ROOTDIR)"
+-    set COMPONENT_DIR           "$QUARTUS_ROOTDIR/../ip/altera/nios2_ip/altera_nios2_gen2"
+-    set SOPC_BUILDER_BIN_DIR    "$QUARTUS_ROOTDIR/sopc_builder/bin"
++    set COMPONENT_DIR           "$::NIOS2_LEGACY_COMPONENT_DIR"
++    set SOPC_BUILDER_BIN_DIR    "$::NIOS2_LEGACY_TOOLS_DIR/sopc_builder_bin"
+     set CPU_LIB_DIR             "$COMPONENT_DIR/cpu_lib"
+     set NIOS_LIB_DIR            "$COMPONENT_DIR/nios_lib"
+     set EUROPA_DIR              "$SOPC_BUILDER_BIN_DIR/europa"
+     set PERLLIB_DIR             "$SOPC_BUILDER_BIN_DIR/perl_lib"
+-    set NIOSII_GEN_MODULE_DIR   "$QUARTUS_ROOTDIR/../ip/altera/nios2_ip/altera_nios2_gen2"
++    set NIOSII_GEN_MODULE_DIR   "$::NIOS2_LEGACY_COMPONENT_DIR"
+     
+     # Paths to normal and encypted perl scripts.
+     set normal_perl_script "$COMPONENT_DIR/generate_rtl.pl"
+@@ -3679,7 +3691,8 @@
+ 
+     } elseif { [ file isfile $eperl_script ] } {
+         set perl_script $eperl_script
+-        set perl_bin "$QUARTUS_BINDIR/eperlcmd"
++        # [nios2_legacy] use the bundled 18.1 eperlcmd (not shipped by newer Quartus)
++        set perl_bin "$::NIOS2_LEGACY_TOOLS_DIR/linux64/eperl.sh"
+ 
+     } else {
+         send_message error "Can't find Perl script $eperl_script used to generate RTL"
+@@ -3695,7 +3708,8 @@
+     }
+ 
+     # Unfortunately perl doesn't know about the path to the standard Perl include directories.
+-    set perl_std_libs $QUARTUS_BINDIR/perl/lib
++    # [nios2_legacy] eperlcmd is perl 5.8.9: use the bundled 18.1 perl std libs
++    set perl_std_libs $::NIOS2_LEGACY_TOOLS_DIR/linux64/perl/lib
+     if { ! [ file isdirectory $perl_std_libs ] } {
+         send_message error "Can't find Perl standard libraries $perl_std_libs shipped with Quartus"
+         return
+@@ -3733,6 +3747,7 @@
+         append exec_list "  --pro_version=1  "
+     }
+ 
++    send_message Info "nios2_legacy: hw.tcl loaded as '$::NIOS2_LEGACY_SCRIPT_PATH', component dir '$::NIOS2_LEGACY_COMPONENT_DIR'"
+     send_message Info "Starting RTL generation for module '$output_name'"
+     send_message Info "  Generation command is \[$exec_list\]"
+     

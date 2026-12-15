@@ -2,8 +2,9 @@
 
 IP components for Intel/Altera **Quartus Prime** and **Platform Designer (Qsys)**.
 
-Four of them are original work. The fifth is a vendor core preserved from a
-Quartus release that no longer ships it.
+Four of them are original work. The other two are vendor cores preserved from
+Quartus releases that no longer ship them: Intel's SDRAM controller and its
+Nios II processor.
 
 All four originals carry documentation, self-checking testbenches and a
 Platform Designer component. What differs is how far each has been taken
@@ -12,8 +13,8 @@ SDRAM controller has been **run on two different boards driving two different
 parts**, and the SD card controller has **no board demonstration at all** — the
 DE10-Lite these examples target has no microSD socket.
 
-The four original cores are **MIT licensed**; the vendor core keeps Intel's
-own terms — see [Licence](#licence).
+The four original cores are **MIT licensed**; the two vendor cores keep
+Intel's own terms — see [Licence](#licence).
 
 ---
 
@@ -26,16 +27,18 @@ own terms — see [Licence](#licence).
 | [`altera_avalon_mm_sdram_controller`](altera_avalon_mm_sdram_controller/README.md) | **Avalon-MM SDRAM Controller (per-bank rows)** · v1.0 · *Memory Interfaces and Controllers / Custom* | SDR SDRAM controller that keeps one open row *per bank* and treats a read/write turnaround as the datasheet does, rather than as a full row cycle. Drop-in replacement for the vendor core below | **Run on two boards — 8/8 RTL scenarios and 10/10 Nios II checks pass on a Terasic DE0-Nano and on a DE10-Lite, including refresh retention.** 199.8 MB/s on row hits, 99.9% of the bus. 3.6–8.9× the vendor core on mixed and scattered traffic, for 3.8× the logic. 3,075 testbench checks across 19 configurations, four board demonstrations on two parts, 295 documentation claims checked |
 | [`altera_avalon_mm_sdcard_controller`](altera_avalon_mm_sdcard_controller/README.md) | **Avalon-MM SD Card Controller (SPI)** · v1.0 · *Memory Interfaces and Controllers / Custom* | SD card controller in SPI mode. Hardware does the link layer — framing, CRC7/CRC16, tokens, multi-block streaming, pre-emptive busy polling, optional DMA — and a Nios II HAL driver does the card protocol, including card changes and, with the DMA, transfers it does not wait for; a FatFs disk I/O layer ships beside it | **Never on a board.** 104 checks with the full-core suite run in 5 configurations, 28 assertions, 6 cover points, the HAL driver itself run against the RTL in 4 builds, 22 checks on the Platform Designer component, 325 documentation claims and 9 generated figures checked. Synthesised, fitted and timed for the DE10-Lite part in Quartus 18.1: **115.9 MHz**, 1769 logic cells, one M9K. **98.1% of SPI line rate**, measured |
 | [`altera_avalon_new_sdram_controller`](altera_avalon_new_sdram_controller/README.md) | **SDRAM Controller Intel FPGA IP** · v20.1 · *Memory Interfaces and Controllers / SDRAM* | Intel's own SDRAM controller, kept here because current Quartus releases no longer ship it | Vendor IP, unhidden so it is usable — see *Provenance*. **Demo verified on hardware:** all 64 MB written and read back at 194 MB/s |
+| [`altera_nios2_gen2_cpu`](altera_nios2_gen2_cpu/README.md) | **Nios II Processor** · v18.1 · *Embedded Processors* | Intel's Nios II gen2 processor from Quartus 18.1, with the encrypted generator that writes its RTL and the `eperlcmd` that runs it, kept here because current Quartus releases no longer ship them. Linux only | Vendor IP — see *Provenance*. **Never on a board.** Its generator writes the same RTL as 18.1's own in 236 of 236 runs, and its test system generates and compiles in Quartus 25.1 Standard |
 
 The two firewalls appear in the IP Catalog under **Bridges and Adapters /
 Custom**; the two SDRAM controllers and the SD card controller under **Memory
 Interfaces and Controllers** — the SDRAM and SD cores in *Custom*, Intel's in
-*SDRAM*.
+*SDRAM*; and the Nios II processor under **Embedded Processors**.
 
 ### Verified on hardware means verified on hardware
 
-Every demonstration here except the SD card controller's was built, programmed
-and run on physical hardware, and each reports its own pass/fail over JTAG
+Every demonstration here except the SD card controller's, and the Nios II
+processor's test system, was built, programmed and run on physical hardware,
+and each reports its own pass/fail over JTAG
 rather than asking you to read LEDs. Most target a DE10-Lite (Intel MAX 10,
 `10M50DAF484C7G`); the SDRAM controller additionally targets a DE0-Nano
 (Cyclone IV E, `EP4CE22F17C6`), because a second part is the only way to tell a
@@ -46,7 +49,7 @@ controller that is correct from one that is fitted to a single geometry:
 | RTL demo — no CPU, no software | 16/16 scenarios at 50 MHz | 16/16 scenarios at 50 MHz | **8/8 on the DE10-Lite and 8/8 on the DE0-Nano**, both at 100 MHz | 8/8 scenarios at **100 MHz** |
 | Nios II/f demo — C, in a generated Qsys system | 41/41 checks at **100 MHz** | 33/33 checks at 100 MHz | **10/10 on each board**, at 100 MHz | — |
 
-**One core is deliberately absent from that table.**
+**Two cores are absent from that table.**
 
 `altera_avalon_mm_sdcard_controller` has no board demonstration at all. The
 DE10-Lite has no microSD socket, so one would need a breakout on the 2x20 GPIO
@@ -64,6 +67,12 @@ Its user guide and block-diagram document are
 built from that same simulation — every timing figure in them is cut out of a
 recorded VCD rather than drawn, so a figure cannot outlive the RTL it describes.
 All of it in simulation.
+
+`altera_nios2_gen2_cpu` is the other, for a different reason: the processor is
+what the Nios II demos run on rather than what they test, and they ran on
+Quartus 18.1's own copy of it, not this one. Its own test system, for the
+Cyclone V on a DE1-SoC, has been generated in Platform Designer 25.1 and 18.1
+and compiled in Quartus 25.1, but never programmed onto a board.
 
 The Avalon firewall's demos are the source of its published resource and Fmax
 numbers: 60.77 MHz with the combinational rule lookup, 95.85 MHz with
@@ -91,11 +100,11 @@ exercised across two geometries rather than fitted to one.
 3. Go to **Tools ▸ Options ▸ IP Search Path**.
 4. Click **Add…** and select the **top level of your clone** — the
    `altera-ip-cores` directory itself.
-5. **File ▸ Refresh System.** All five cores appear in the IP Catalog — the
+5. **File ▸ Refresh System.** All six cores appear in the IP Catalog — the
    two firewalls under *Bridges and Adapters / Custom*, the per-bank SDRAM
    controller and the SD card controller under *Memory Interfaces and
-   Controllers / Custom*, and Intel's under *Memory Interfaces and Controllers
-   / SDRAM*.
+   Controllers / Custom*, Intel's SDRAM controller under *Memory Interfaces and
+   Controllers / SDRAM*, and the Nios II processor under *Embedded Processors*.
 
 > Intel shipped the SDRAM controller with `HIDE_FROM_QUARTUS` and
 > `HIDE_FROM_SOPC` set, which kept it out of the catalog. Both are `false`
@@ -114,6 +123,14 @@ exercised across two geometries rather than fitted to one.
 > installation. That is the gap this copy fills. Unlike the firewalls'
 > examples, this core is not MAX 10 specific — it instantiates for any family
 > your Quartus supports.
+
+> The Nios II processor is found through the `nios2_legacy.ipx` index in its
+> directory. Quartus 18.1 still ships its own copy, so there the catalog lists
+> *Nios II Processor* 18.1 twice; both generate the same CPU. 25.1 Standard
+> ships none — `ip/altera/nios2_ip/` is empty and `eperlcmd` is gone — and that
+> is the gap this copy fills. It runs Intel's encrypted generator on the 18.1
+> `eperlcmd` it carries, a Linux program, so it works on Linux only. See
+> [its README](altera_nios2_gen2_cpu/README.md).
 
 ### To open a Nios II example's system in the GUI, add two more paths
 
@@ -204,20 +221,25 @@ at all, in any version.
 discontinued. Intel's guidance is that Nios II software development continues
 in **Standard 23.1 or earlier** (Pro dropped it after 23.4, and Pro 24.1
 removed the Nios II software binaries entirely). Consistent with that,
-`altera_nios2_gen2` resolves under 18.1 here, and `build.sh` does **not**
-resolve it under 25.1 Standard — the system fails to generate with *"No module
-type named altera_nios2_gen2"*.
+`altera_nios2_gen2` resolves under 18.1 here, and 25.1 Standard does **not**
+ship it: without [`altera_nios2_gen2_cpu/`](altera_nios2_gen2_cpu/README.md) on
+the search path, `build.sh` fails there with *"No module type named
+altera_nios2_gen2"*. Adding this repository's top level, as above, puts it on
+the path — `build.sh` passes your global search path on with its own — and 25.1
+then resolves the processor from this repository. None of the Nios II examples
+has been built that way.
 
 | | MAX 10 | RTL demos | Nios II examples |
 |---|---|---|---|
 | Quartus Prime 18.1 Standard | yes | **verified on hardware** | **verified on hardware** |
-| Quartus Prime 25.1 Standard | yes | **verified on hardware** | no — `altera_nios2_gen2` does not resolve |
+| Quartus Prime 25.1 Standard | yes | **verified on hardware** | not tested — needs `altera_nios2_gen2_cpu/` on the search path |
 | Quartus Prime 26.1 Pro | no | no | no |
 
 So the **RTL** demos work on current Standard releases: the Avalon one was
 compiled with 25.1 Standard and its bitstream programmed and swept on the
 board, all 16 scenarios passing. The **Nios II** examples need Standard 23.1 or
-earlier; 18.1 is what this repository uses and verifies.
+earlier, or — untested — 25.1 with `altera_nios2_gen2_cpu/`; 18.1 is what this
+repository uses and verifies.
 
 The cores' own RTL is plain synthesisable SystemVerilog with no device
 primitives and no vendor attributes, so it is not tied to a family. Only the
@@ -314,8 +336,13 @@ altera-ip-cores/
 │   └── verification/                   hw.tcl, driver, assertion and wave checks,
 │                                        plus Quartus synthesis and a real
 │                                        Platform Designer generate
-└── altera_avalon_new_sdram_controller/ Intel's SDRAM controller, unhidden
-    └── example/de10_lite_rtl/          plus one hardware demo
+├── altera_avalon_new_sdram_controller/ Intel's SDRAM controller, unhidden
+│   └── example/de10_lite_rtl/          plus one hardware demo
+└── altera_nios2_gen2_cpu/              Intel's Nios II processor from 18.1,
+    ├── altera_nios2_gen2/ tools/       with the generator that writes its RTL
+    ├── verification/                   that generator against 18.1's own
+    ├── example/de1_soc_nios/           a test system, compiled, not run
+    └── doc/                            how its RTL is generated, what changed
 ```
 
 Each core's own `README.md` is the real documentation: design rationale,
@@ -396,9 +423,28 @@ and nothing in the Perl generators or the generated RTL, is altered — the
 component still produces the same 722-line controller with the same SDRAM pin
 set.
 
+**`altera_nios2_gen2_cpu` is Intel's own IP as well**: the Nios II gen2
+processor, version 18.1, copyright Altera Corporation / Intel Corporation, with
+the parts of Quartus Prime 18.1 Standard that generate its RTL — the encrypted
+generator, the Europa Perl libraries it uses, and `eperlcmd`, the Perl 5.8.9
+with decryption built in that runs it. It was copied from an installed 18.1
+Standard, and is licensed separately — see *Licence* below.
+
+It is preserved for the same reason as the SDRAM controller: 18.1 Standard
+ships it, and 25.1 Standard does not — `ip/altera/nios2_ip/` is empty and
+`eperlcmd` is gone, so nothing in that release can generate the processor.
+
+**Eight of its 496 files differ from 18.1's**, all listed in its
+[`NOTICE`](altera_nios2_gen2_cpu/NOTICE). `altera_nios2_unit_hw.tcl` looks for
+the core's files beside itself rather than in the Quartus installation, and
+runs the bundled `eperlcmd`; five Perl library files carry small edits that do
+not change what is generated; and a starter script and the `.ipx` index are
+new. The generator itself is Intel's original encrypted file, and it writes the
+same RTL as 18.1's own in all 236 runs its `verification/` checks.
+
 ### Licence
 
-Four of the five directories are **MIT licensed** — free to use, modify and
+Four of the six directories are **MIT licensed** — free to use, modify and
 redistribute, including commercially, provided the copyright notice travels
 with them. See [`LICENSE`](LICENSE).
 
@@ -409,8 +455,9 @@ with them. See [`LICENSE`](LICENSE).
 | `altera_avalon_mm_sdram_controller/` | MIT — RTL, Platform Designer component, benchmark harness, documentation |
 | `altera_avalon_mm_sdcard_controller/` | MIT — RTL, testbenches and card model, Platform Designer component, HAL driver, FatFs disk I/O layer, documentation. FatFs itself is not included |
 | `altera_avalon_new_sdram_controller/` | **Intel's own terms, not MIT** — except its `example/`, `NOTICE` and `README.md`; see below |
+| `altera_nios2_gen2_cpu/` | **Intel's own terms, not MIT** — except its `verification/` scripts, `example/`, `doc/` other than `doc/orig/`, `tools/linux64/eperl.sh`, `NOTICE` and `README.md`; see below |
 
-`altera_avalon_new_sdram_controller/` is the only exception. Intel's controller
+`altera_avalon_new_sdram_controller/` is one of two exceptions. Intel's controller
 in it is **excluded from that licence** and is not the author's to relicense.
 It stays under Intel's own terms — the Intel
 Program License Subscription Agreement / Intel FPGA IP License Agreement
@@ -422,11 +469,24 @@ directory are the author's own and are MIT, as `LICENSE` and the NOTICE both
 record: its DE10-Lite `example/`, which instantiates Intel's controller without
 containing it, the `NOTICE` and the `README.md`.
 
-If you take everything except `altera_avalon_new_sdram_controller/`, only the
-MIT licence applies.
+`altera_nios2_gen2_cpu/` is the other, on the same terms: Intel's Nios II
+processor and the 18.1 tools that generate it are **excluded from that
+licence**. Its `tools/linux64/` also carries two open-source parts that Intel
+ships with Quartus, OpenSSL's `libcrypto` and the standard libraries of Perl
+5.8.9, each under its own licence. See
+[`altera_nios2_gen2_cpu/NOTICE`](altera_nios2_gen2_cpu/NOTICE), which lists
+every change made to it here. The author's own work in that directory is MIT:
+the `verification/` scripts, the test system in `example/`, which instantiates
+the processor without containing it, `doc/` apart from Intel's original files
+in `doc/orig/` and the code it quotes, the starter script
+`tools/linux64/eperl.sh`, the `NOTICE` and the `README.md`.
+
+If you take everything except `altera_avalon_new_sdram_controller/` and
+`altera_nios2_gen2_cpu/`, only the MIT licence applies.
 
 One caveat for `altera_avalon_mm_sdram_controller`: its benchmark can *generate* Intel's
 controller and memory model from your own Quartus installation, to measure
 against. That generated output is Intel's, under Intel's terms, and is
 gitignored rather than committed. Nothing Intel-derived ships in this
-repository outside `altera_avalon_new_sdram_controller/`.
+repository outside `altera_avalon_new_sdram_controller/` and
+`altera_nios2_gen2_cpu/`.

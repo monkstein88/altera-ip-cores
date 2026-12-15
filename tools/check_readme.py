@@ -80,6 +80,13 @@ ORIGINAL = [
 VENDOR = "altera_avalon_new_sdram_controller"
 ALL_CORES = ORIGINAL + [VENDOR]
 
+# Intel's Nios II processor is the one directory laid out differently. It is
+# kept as Quartus 18.1 ships it, so its component file sits one level down, in
+# altera_nios2_gen2/, and Platform Designer finds it through the .ipx index
+# beside it rather than by finding a _hw.tcl at the top.
+NIOS2 = "altera_nios2_gen2_cpu"
+NIOS2_HW = os.path.join(NIOS2, "altera_nios2_gen2", "altera_nios2_hw.tcl")
+
 # ---------------------------------------------------------------------------
 # 1. Every core exists, and is a Platform Designer component
 # ---------------------------------------------------------------------------
@@ -92,11 +99,22 @@ for core in ALL_CORES:
               os.path.join(ROOT, core)) else []
     check(f"{core} has a _hw.tcl", len(hw) == 1, f"found {hw}")
 
-# "All five cores appear in the IP Catalog" - so there must be five components.
+nios2_dir = os.path.join(ROOT, NIOS2)
+check(f"{NIOS2}/ exists", os.path.isdir(nios2_dir))
+for f in ("README.md", "NOTICE"):
+    check(f"{NIOS2} has a {f}", os.path.exists(os.path.join(nios2_dir, f)))
+check(f"{NIOS2} has its component file",
+      os.path.exists(os.path.join(ROOT, NIOS2_HW)))
+ipx = [f for f in os.listdir(nios2_dir)
+       if f.endswith(".ipx")] if os.path.isdir(nios2_dir) else []
+check(f"{NIOS2} has one .ipx index", len(ipx) == 1, f"found {ipx}")
+
+# "All six cores appear in the IP Catalog" - so there must be six components.
 ncomp = sum(1 for c in ALL_CORES
             if os.path.isdir(os.path.join(ROOT, c))
             and any(f.endswith("_hw.tcl") for f in os.listdir(
                 os.path.join(ROOT, c))))
+ncomp += int(os.path.exists(os.path.join(ROOT, NIOS2_HW)) and len(ipx) == 1)
 m = re.search(r"All (\w+) cores appear in the IP Catalog", README)
 WORDS = {"four": 4, "five": 5, "six": 6}
 check("the README's catalog count matches the number of components",
