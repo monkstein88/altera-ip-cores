@@ -34,27 +34,36 @@
      
      # Paths to normal and encypted perl scripts.
      set normal_perl_script "$COMPONENT_DIR/generate_rtl.pl"
-@@ -3679,7 +3691,8 @@
+@@ -3679,7 +3691,15 @@
  
      } elseif { [ file isfile $eperl_script ] } {
          set perl_script $eperl_script
 -        set perl_bin "$QUARTUS_BINDIR/eperlcmd"
-+        # [nios2_legacy] use the bundled 18.1 eperlcmd (not shipped by newer Quartus)
-+        set perl_bin "$::NIOS2_LEGACY_TOOLS_DIR/linux64/eperl.sh"
++        # [nios2_legacy] use the bundled 18.1 eperlcmd (not shipped by newer Quartus).
++        # Windows: tools/win64/eperlcmd.exe, with the three DLLs it imports
++        #          beside it (".exe" is appended below).
++        # Linux:   tools/linux64/eperl.sh, which starts tools/linux64/eperlcmd.
++        if { $PLATFORM == "windows" } {
++            set perl_bin "$::NIOS2_LEGACY_TOOLS_DIR/win64/eperlcmd"
++        } else {
++            set perl_bin "$::NIOS2_LEGACY_TOOLS_DIR/linux64/eperl.sh"
++        }
  
      } else {
          send_message error "Can't find Perl script $eperl_script used to generate RTL"
-@@ -3695,7 +3708,8 @@
+@@ -3695,7 +3715,10 @@
      }
  
      # Unfortunately perl doesn't know about the path to the standard Perl include directories.
 -    set perl_std_libs $QUARTUS_BINDIR/perl/lib
-+    # [nios2_legacy] eperlcmd is perl 5.8.9: use the bundled 18.1 perl std libs
++    # [nios2_legacy] eperlcmd is perl 5.8.9: use the bundled 18.1 perl std libs.
++    # Quartus 18.1 ships the same library tree for Linux and Windows, so the one
++    # copy in tools/linux64 serves both.
 +    set perl_std_libs $::NIOS2_LEGACY_TOOLS_DIR/linux64/perl/lib
      if { ! [ file isdirectory $perl_std_libs ] } {
          send_message error "Can't find Perl standard libraries $perl_std_libs shipped with Quartus"
          return
-@@ -3733,6 +3747,7 @@
+@@ -3733,6 +3756,7 @@
          append exec_list "  --pro_version=1  "
      }
  

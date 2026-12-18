@@ -1,98 +1,88 @@
-# PATCHES.md — changes to the Quartus 18.1 Std Nios II gen2 files
+# What was taken from Quartus 18.1, and what was changed
 
-> **Paths:** in this folder, `ip/nios2_legacy/` is the core folder (`../`), and the originals are in [orig/](orig/).
+Everything in `altera_nios2_gen2/` and `tools/`, except the new `tools/linux64/eperl.sh`, was copied
+from an installed Quartus Prime 18.1 Standard. Most of it is Intel's; the OpenSSL, Perl and Microsoft
+runtime libraries are third-party parts that Intel ships. This page says where each part came from
+and why it is needed, and what was changed. The complete list of changed files, and whose each part
+is, is in [`../NOTICE`](../NOTICE).
 
-Pristine copies of the files I changed: `orig/*.tcl.orig`.
-Everything else under `ip/nios2_legacy/` is copied byte-for-byte from Quartus 18.1 Std.
+## What was copied
 
-## What was copied (from /opt/intelFPGA/18.1)
-
-| Library path | Copied from | Why |
+| Here | From Quartus 18.1 Standard | Why |
 |---|---|---|
-| `ip/nios2_legacy/altera_nios2_gen2/` | `ip/altera/nios2_ip/altera_nios2_gen2/` | the component (hw.tcl, encrypted generator `generate_rtl.epl`, cpu_lib/nios_lib perl, HAL/UCOSII sw.tcl) |
-| `ip/nios2_legacy/tools/linux64/eperlcmd` | `quartus/linux64/eperlcmd` | encrypted-perl interpreter; **not shipped in 25.1** |
-| `ip/nios2_legacy/tools/linux64/libcrypto.so.1.0.0` | `quartus/linux64/` | eperlcmd links against OpenSSL 1.0.0, absent in 25.1 and on modern distros |
-| `ip/nios2_legacy/tools/linux64/perl/lib/` | `quartus/linux64/perl/lib/` | eperlcmd is perl 5.8.9; 25.1's perl is 5.38 (incompatible std libs) |
-| `ip/nios2_legacy/tools/sopc_builder_bin/{europa,perl_lib,*.pm}` | `quartus/sopc_builder/bin/` | Europa HDL perl libraries the generator uses; the 25.1 copies differ in 6 files, so I pinned the 18.1 ones |
+| `altera_nios2_gen2/` | `ip/altera/nios2_ip/altera_nios2_gen2/` | the component: the hw.tcl files, the encrypted generator `generate_rtl.epl`, the `cpu_lib/` and `nios_lib/` Perl, and the HAL, UCOSII and UCOSIII software support |
+| `tools/linux64/eperlcmd` | `quartus/linux64/eperlcmd` | the interpreter that runs the encrypted generator; **not shipped in 25.1** |
+| `tools/linux64/libcrypto.so.1.0.0` | `quartus/linux64/` | `eperlcmd` links against `libcrypto.so.1.0.0` (OpenSSL 1.0.2r), which 25.1 and current Linux distributions no longer have |
+| `tools/linux64/perl/lib/` | `quartus/linux64/perl/lib/` | `eperlcmd` is Perl 5.8.9; 25.1's Perl is 5.38, whose standard libraries do not fit it |
+| `tools/win64/` (`eperlcmd.exe`, `libeay32.dll`, `msvcr120.dll`, `msvcp120.dll`) | `quartus/bin64/` of 18.1 Standard **for Windows** (18.1.1 build 646) | the same interpreter for Windows, and the three DLLs it imports that Windows does not provide itself: OpenSSL and the Visual C++ 2013 runtime. See *Windows* below |
+| `tools/sopc_builder_bin/` (`europa/`, `perl_lib/`, `*.pm`) | `quartus/sopc_builder/bin/` | the Europa Perl libraries the generator builds the RTL with. 25.1 still has them, but six of its `europa/` files have changed, so the 18.1 ones are kept |
+
+## What 25.1 Standard still has, and does not need replacing
+
+- The components the processor instantiates: `altera_clock_bridge`, `altera_reset_bridge`,
+  `altera_irq_bridge` and `altera_nios2_tmr_comparator`.
+- The Nios II software tools, `nios2eds/`.
+- `quartus/common/misc/outdated_ip/altera_nios2_gen2.odip`, which marks versions 1.0 to 23.1 of the
+  component with an end-of-life icon. It blocks nothing.
+- `ip/altera/altera_nios2_gen2_rtl/`, an encrypted module that nothing in 25.1 refers to. This core does
+  not use it.
 
 ## New files
-- `ip/nios2_legacy/tools/linux64/eperl.sh` — wrapper that sets `LD_LIBRARY_PATH` to the bundled libcrypto and execs `eperlcmd`.
-- `ip/nios2_legacy/nios2_legacy.ipx` — IP index made with 25.1's `ip-make-ipx --relative-vars=IPX_DIR`.
+
+- `tools/linux64/eperl.sh`: puts the bundled `libcrypto` on `LD_LIBRARY_PATH` and starts `eperlcmd`.
+- `nios2_legacy.ipx`: the index Platform Designer reads, made with 25.1's
+  `ip-make-ipx --relative-vars=IPX_DIR`.
+- `.gitattributes`: see *Windows* below.
 
 ## altera_nios2_hw.tcl
-Unchanged. (Its sub-components — altera_clock_bridge, altera_reset_bridge, altera_irq_bridge, altera_nios2_tmr_comparator — still ship with 25.1.)
+
+Unchanged.
 
 ## altera_nios2_unit_hw.tcl
-1. At load time, record the library directory (`::NIOS2_LEGACY_COMPONENT_DIR`, `::NIOS2_LEGACY_TOOLS_DIR`). In 25.1, `[info script]` is empty when the file is loaded via an .ipx, so the code also tries `<dir>/altera_nios2_gen2` (found by debugging the first failure, see RESULTS.md).
-2. In `sub_generate_create_processor_rtl`: `COMPONENT_DIR`/`NIOSII_GEN_MODULE_DIR` → library dir instead of `$QUARTUS_ROOTDIR/../ip/altera/nios2_ip/altera_nios2_gen2`; `SOPC_BUILDER_BIN_DIR` → `tools/sopc_builder_bin`; `perl_bin` (eperl case) → `tools/linux64/eperl.sh`; `perl_std_libs` → `tools/linux64/perl/lib`.
-3. An Info message showing the resolved paths during generation.
 
-`--quartus_bindir` passed to the generator still points at the 25.1 bin dir (unchanged).
+The only Intel file changed for the port. [The difference](altera_nios2_unit_hw.tcl.diff) is four edits:
 
-## Diff
-```diff
---- orig/altera_nios2_unit_hw.tcl.orig	2018-09-13 11:00:08.000000000 +0300
-+++ ip/nios2_legacy/altera_nios2_gen2/altera_nios2_unit_hw.tcl	2026-12-09 00:35:44.435733235 +0200
-@@ -1,4 +1,16 @@
- package require -exact qsys 16.1
-+
-+# [nios2_legacy] Remember where this library lives so generation does not depend on
-+# $QUARTUS_ROOTDIR/../ip/altera/nios2_ip (removed from Quartus >= 23.x).
-+# Note: when loaded through an .ipx, [info script] may name the .ipx (library root),
-+# not this file, so probe both locations.
-+set ::NIOS2_LEGACY_SCRIPT_PATH [info script]
-+set ::NIOS2_LEGACY_COMPONENT_DIR [file normalize [file dirname [info script]]]
-+if { ![file isfile [file join $::NIOS2_LEGACY_COMPONENT_DIR generate_rtl.epl]] && \
-+      [file isfile [file join $::NIOS2_LEGACY_COMPONENT_DIR altera_nios2_gen2 generate_rtl.epl]] } {
-+    set ::NIOS2_LEGACY_COMPONENT_DIR [file join $::NIOS2_LEGACY_COMPONENT_DIR altera_nios2_gen2]
-+}
-+set ::NIOS2_LEGACY_TOOLS_DIR     [file normalize [file join $::NIOS2_LEGACY_COMPONENT_DIR .. tools]]
- #-------------------------------------------------------------------------------
- # [1] CORE MODULE ATTRIBUTES
- #-------------------------------------------------------------------------------
-@@ -3618,13 +3630,13 @@
-     set simulation_dir          "$output_directory"
-     set processor_config_file   "$output_directory/${output_name}_processor_configuration.pl"
-     set QUARTUS_ROOTDIR         "$env(QUARTUS_ROOTDIR)"
--    set COMPONENT_DIR           "$QUARTUS_ROOTDIR/../ip/altera/nios2_ip/altera_nios2_gen2"
--    set SOPC_BUILDER_BIN_DIR    "$QUARTUS_ROOTDIR/sopc_builder/bin"
-+    set COMPONENT_DIR           "$::NIOS2_LEGACY_COMPONENT_DIR"
-+    set SOPC_BUILDER_BIN_DIR    "$::NIOS2_LEGACY_TOOLS_DIR/sopc_builder_bin"
-     set CPU_LIB_DIR             "$COMPONENT_DIR/cpu_lib"
-     set NIOS_LIB_DIR            "$COMPONENT_DIR/nios_lib"
-     set EUROPA_DIR              "$SOPC_BUILDER_BIN_DIR/europa"
-     set PERLLIB_DIR             "$SOPC_BUILDER_BIN_DIR/perl_lib"
--    set NIOSII_GEN_MODULE_DIR   "$QUARTUS_ROOTDIR/../ip/altera/nios2_ip/altera_nios2_gen2"
-+    set NIOSII_GEN_MODULE_DIR   "$::NIOS2_LEGACY_COMPONENT_DIR"
-     
-     # Paths to normal and encypted perl scripts.
-     set normal_perl_script "$COMPONENT_DIR/generate_rtl.pl"
-@@ -3679,7 +3691,8 @@
- 
-     } elseif { [ file isfile $eperl_script ] } {
-         set perl_script $eperl_script
--        set perl_bin "$QUARTUS_BINDIR/eperlcmd"
-+        # [nios2_legacy] use the bundled 18.1 eperlcmd (not shipped by newer Quartus)
-+        set perl_bin "$::NIOS2_LEGACY_TOOLS_DIR/linux64/eperl.sh"
- 
-     } else {
-         send_message error "Can't find Perl script $eperl_script used to generate RTL"
-@@ -3695,7 +3708,8 @@
-     }
- 
-     # Unfortunately perl doesn't know about the path to the standard Perl include directories.
--    set perl_std_libs $QUARTUS_BINDIR/perl/lib
-+    # [nios2_legacy] eperlcmd is perl 5.8.9: use the bundled 18.1 perl std libs
-+    set perl_std_libs $::NIOS2_LEGACY_TOOLS_DIR/linux64/perl/lib
-     if { ! [ file isdirectory $perl_std_libs ] } {
-         send_message error "Can't find Perl standard libraries $perl_std_libs shipped with Quartus"
-         return
-@@ -3733,6 +3747,7 @@
-         append exec_list "  --pro_version=1  "
-     }
- 
-+    send_message Info "nios2_legacy: hw.tcl loaded as '$::NIOS2_LEGACY_SCRIPT_PATH', component dir '$::NIOS2_LEGACY_COMPONENT_DIR'"
-     send_message Info "Starting RTL generation for module '$output_name'"
-     send_message Info "  Generation command is \[$exec_list\]"
-     
-```
+1. **Where the core is.** At load time the script records its own folder
+   (`::NIOS2_LEGACY_COMPONENT_DIR`) and the `tools/` folder beside it (`::NIOS2_LEGACY_TOOLS_DIR`).
+   In 25.1, `[info script]` is empty when the file is loaded through an `.ipx`, and the folder then
+   resolves one level too high, so the script also looks in `<folder>/altera_nios2_gen2`. Without
+   that, the first generation in 25.1 stopped with *"Can't find Perl script .../generate_rtl.epl"*.
+2. **Paths.** In `sub_generate_create_processor_rtl`, the component and the Europa libraries are taken
+   from those two folders instead of from `$QUARTUS_ROOTDIR/../ip/altera/nios2_ip/altera_nios2_gen2`
+   and `$QUARTUS_ROOTDIR/sopc_builder/bin`, and the Perl standard libraries from
+   `tools/linux64/perl/lib`.
+3. **The interpreter.** `tools/linux64/eperl.sh` on Linux and `tools/win64/eperlcmd.exe` on Windows,
+   instead of `eperlcmd` in the Quartus installation.
+4. **A message** in the generation log saying which copy of the core was used.
+
+`--quartus_bindir`, which the generator uses to ask Quartus for the Nios II licence, still points at
+the Quartus that is running.
+
+## Windows
+
+Added on 2026-12-18, on a Windows 11 machine with Quartus 18.1.1 Standard and 25.1 Standard installed.
+
+- **The program.** 18.1 for Windows ships `quartus/bin64/eperlcmd.exe`, the same Perl 5.8.9. Its
+  import table names three DLLs that are not part of Windows: `LIBEAY32.dll` (OpenSSL 1.0.2r),
+  `MSVCR120.dll` and `MSVCP120.dll` (the Visual C++ 2013 runtime). 18.1 keeps all three in `bin64/`;
+  25.1 has none of them. Windows looks in a program's own folder first, so with the three beside it
+  no starter script is needed. `bin64/eperl.dll` is not imported by `eperlcmd.exe` and was not copied.
+- **One more runtime, not bundled.** `libeay32.dll` in turn needs `VCRUNTIME140.dll`, the Visual C++
+  2015-or-later runtime. It is not part of Windows, 18.1 does not ship it, and it is not here: it
+  comes from an installed Microsoft Visual C++ Redistributable, and 25.1 has a copy in
+  `quartus/bin64`. The test machine has that redistributable installed.
+- **The generator script.** 18.1 for Windows ships a different `generate_rtl.epl` file (39,880 bytes;
+  the Linux one here is 38,616). `eperlcmd.exe` runs the Linux file as it is, and with either file the
+  output is the same, so the core keeps the one file it had.
+- **The Perl libraries.** `quartus/bin64/perl/lib/` of 18.1 for Windows is the same tree, file for
+  file, as the `quartus/linux64/perl/lib/` already here; it carries the `MSWin32-x64-multi-thread`
+  folder next to the Linux ones. Windows uses the copy in `tools/linux64/perl/lib/`.
+- **hw.tcl.** The script already knew which system it runs on (`$PLATFORM`) and already appended
+  `.exe` on Windows; the interpreter is now chosen with it. Nothing else changed.
+- **Line endings.** `.gitattributes` in the core's folder turns line-ending conversion off for
+  everything in it. A Windows checkout with `core.autocrlf=true` otherwise rewrites every text file
+  with CRLF: Intel's files stop being the bytes 18.1 ships, and `tools/linux64/eperl.sh` stops running
+  on Linux.
+- **What the generator writes on Windows.** Text files with CRLF line endings, as 18.1's own does
+  there. [`../verification/README.md`](../verification/README.md) has the comparison with 18.1 and
+  with the Linux output.

@@ -1,0 +1,8 @@
+# Check every file in this directory out exactly as it is committed, on every
+# operating system: no line-ending conversion.
+#
+# Intel's files must be checked out with exactly the bytes they are committed
+# with, and tools/linux64/eperl.sh must keep its LF line endings to run on
+# Linux. Without this, a Windows checkout with core.autocrlf=true rewrites them
+# all with CRLF.
+* -text

@@ -50,9 +50,10 @@ COVERED by the MIT licence above - original work:
     altera_nios2_gen2_cpu/example/      a test system built around the Nios II
                                         processor - original work, see the
                                         note below
-    altera_nios2_gen2_cpu/doc/          its documentation, except doc/orig/
-                                        and the code excerpts it quotes
-    altera_nios2_gen2_cpu/NOTICE and README.md, and its tools/linux64/eperl.sh
+    altera_nios2_gen2_cpu/doc/          its documentation, except the code
+                                        excerpts it quotes
+    altera_nios2_gen2_cpu/NOTICE, README.md and .gitattributes, and its
+                                        tools/linux64/eperl.sh
     README.md, and the repository tooling
 
 NOT COVERED - third-party IP, redistributed under its own terms:
@@ -79,8 +80,8 @@ See altera_avalon_new_sdram_controller/NOTICE for the detail, including the
 one change made to it in this repository.
 
     altera_nios2_gen2_cpu/                 (excluding verification/, example/,
-                                            doc/ other than doc/orig/,
-                                            tools/linux64/eperl.sh, NOTICE and
+                                            doc/, tools/linux64/eperl.sh,
+                                            .gitattributes, NOTICE and
                                             README.md, listed above)
 
 That directory contains the Nios II gen2 processor, version 18.1, and the
@@ -90,8 +91,11 @@ offered under the MIT licence, and cannot be relicensed here. Its use is
 governed by the same Intel agreements, as the headers in its files reference.
 
 Its tools/linux64/ also contains two open-source components that Intel ships
-with Quartus, each under its own licence: the OpenSSL 1.0.0 library
-(libcrypto) and the standard libraries of Perl 5.8.9.
+with Quartus, each under its own licence: the OpenSSL library
+(libcrypto.so.1.0.0) and the standard libraries of Perl 5.8.9. Its tools/win64/
+contains two more that Intel ships with Quartus for Windows, each under its
+owner's terms: the OpenSSL library (libeay32.dll) and Microsoft's Visual C++
+2013 runtime (msvcr120.dll, msvcp120.dll).
 
 Its example/ is the author's own in the same way: a test system that
 INSTANTIATES Intel's processor without containing it, so the same note about

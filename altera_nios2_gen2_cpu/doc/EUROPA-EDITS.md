@@ -4,8 +4,8 @@ Besides `altera_nios2_unit_hw.tcl` (see [PATCHES.md](PATCHES.md)), five Perl fil
 `tools/sopc_builder_bin/` differ from Quartus 18.1. They come from the first step of a port of the
 generator to current Perl versions, which is a separate piece of work.
 
-**They do not change what this core generates.** The generator always runs on the Perl 5.8.9 bundled
-in `tools/linux64/`, and on 5.8.9:
+**They do not change what this core generates.** The generator always runs on the bundled Perl 5.8.9
+(`tools/linux64/eperlcmd` on Linux, `tools/win64/eperlcmd.exe` on Windows), and on 5.8.9:
 
 | File | Edit | On Perl 5.8.9 |
 |---|---|---|

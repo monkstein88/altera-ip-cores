@@ -1,7 +1,8 @@
 # Nios II Gen2 RTL generation — study
 
-> **Paths:** in this folder, `ip/nios2_legacy/` is the core folder (`../`). The module lists are
-> [modules_e.txt](modules_e.txt) and [modules_f.txt](modules_f.txt).
+> **Paths:** file and line references are to [`../altera_nios2_gen2/`](../altera_nios2_gen2/) in this
+> component. The study was made on Linux; on Windows the flow is the same, except that the hw.tcl runs
+> `tools/win64/eperlcmd.exe` directly, with no starter script.
 
 Status: complete. Sections 1–3 were written on 2026-12-09; sections 4–6 were finished on 2026-12-10.
 Method: I only watched the tools run normally, with strace limited to execve/openat/stat paths, and I read the plaintext files. I didn't decrypt or disassemble anything.
@@ -56,11 +57,11 @@ flowchart LR
 | Perl 5.8.9 stdlib | 10 (Carp, Exporter(+Heavy), Getopt::Long, constant, overload, strict, vars, warnings(+register)) | same |
 | libcrypto.so.1.0.0 | 1 | 1 |
 
-The **set of loaded modules is identical** for /f and /e, because everything is pulled in by unconditional `use` statements. The variant is chosen at run time by core_type. The full lists are in docs/modules_f.txt and docs/modules_e.txt. The only difference is the outputs: /e writes 9 files (no mult_cell, cache-tag or BHT .mif files) and its core `.v` is 186 KB versus 466 KB for /f.
+The **set of loaded modules is identical** for /f and /e, because everything is pulled in by unconditional `use` statements. The variant is chosen at run time by core_type. The only difference is the outputs: /e writes 9 files (no mult_cell, cache-tag or BHT .mif files) and its core `.v` is 186 KB versus 466 KB for /f.
 
 ## 4. Architecture map
 
-Sources: the plaintext Perl (file:line references are to `ip/nios2_legacy/altera_nios2_gen2/`), the readable `altera_nios2_unit_hw.tcl` parameters, and the generated RTL of the test systems (`test/study/gen_f`, `test/study/e/gen_e`). The /f test configuration was:
+Sources: the plaintext Perl (file:line references are to `../altera_nios2_gen2/`), the readable `altera_nios2_unit_hw.tcl` parameters, and the generated RTL of two test systems, one Nios II/f and one Nios II/e. The /f test configuration was:
 - 4 KB I-cache, 2 KB D-cache
 - 3×16-bit DSP multiplier, no divider
 - internal interrupt controller, no shadow register sets

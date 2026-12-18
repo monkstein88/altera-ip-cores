@@ -1,8 +1,0 @@
-# Terasic DE1-SoC FPGA. The top level is the Platform Designer system itself; no board pins are
-# assigned (see ../README.md).
-set_global_assignment -name FAMILY "Cyclone V"
-set_global_assignment -name DEVICE 5CSEMA5F31C6
-set_global_assignment -name TOP_LEVEL_ENTITY nios_sys
-set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
-set_global_assignment -name QIP_FILE ../qsys/nios_sys/synthesis/nios_sys.qip
-set_global_assignment -name SDC_FILE de1_soc_nios.sdc

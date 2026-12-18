@@ -1,0 +1,11 @@
+# Not covered by the repository .gitignore
+qsys/.qsys_edit/
+
+# Software build output: the generated BSP, which contains Intel's HAL sources,
+# and what the compiler writes
+software/bsp/
+software/obj/
+software/Makefile
+software/*.elf
+software/*.map
+software/*.objdump
