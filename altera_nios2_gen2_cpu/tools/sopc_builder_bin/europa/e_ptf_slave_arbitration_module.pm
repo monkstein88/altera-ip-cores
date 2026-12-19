@@ -13300,14 +13300,14 @@ sub _heed_wait_assertion
    my $is_active = $this->get_master_chip_select_logic($master_desc);
 
    my $waiting = $master->_get_exclusively_named_port_by_type('waitrequest');
-   foreach my $control_signal (qw (address
+   foreach my $control_signal qw (address
                                   chipselect
                                   burstcount
                                   byteenable
                                   read
                                   write
                                   writedata
-                                  ))
+                                  )
    {
       my $port_name = $master->_get_exclusively_named_port_or_its_complement
           ($control_signal);

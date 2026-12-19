@@ -439,13 +439,13 @@ It is preserved for the same reason as the SDRAM controller: 18.1 Standard
 ships it, and 25.1 Standard does not — `ip/altera/nios2_ip/` is empty and
 `eperlcmd` is gone, so nothing in that release can generate the processor.
 
-**Eight of its 500 files differ from 18.1's**, all listed in its
+**Three of its 500 files differ from 18.1's**, all listed in its
 [`NOTICE`](altera_nios2_gen2_cpu/NOTICE). `altera_nios2_unit_hw.tcl` looks for
 the core's files beside itself rather than in the Quartus installation, and
-runs the bundled `eperlcmd` for the system it is on; five Perl library files
-carry small edits that do not change what is generated; and a starter script
-and the `.ipx` index are new. The generator itself is Intel's original encrypted file, and it writes the
-same RTL as 18.1's own in all 236 runs its `verification/` checks.
+runs the bundled `eperlcmd` for the system it is on; and a starter script and
+the `.ipx` index are new. The generator itself is Intel's original encrypted
+file, and it writes the same RTL as 18.1's own in all 236 runs its
+`verification/` checks.
 
 ### Licence
 

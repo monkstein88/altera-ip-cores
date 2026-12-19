@@ -577,7 +577,7 @@ sub Parse_Named_Arguments
 
 	# Some extra protection to make this code pass
 	# Perl -w test:
-	@buncha_extra_words = () if !(@buncha_extra_words);
+	@buncha_extra_words = () if !defined (@buncha_extra_words);
 
 	$required   {$arg_name} = "Yes"        if ($arg_name    =~ s/^\*//   );
         $recognized {$arg_name} = "Yes";

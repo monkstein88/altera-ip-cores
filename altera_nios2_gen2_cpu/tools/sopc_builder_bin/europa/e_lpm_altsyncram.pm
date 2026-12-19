@@ -194,13 +194,13 @@ sub set_b_clock
       my $val = shift;
       $val =~ s/^(\d)/clock$1/;
 
-      foreach my $parameter (qw(
+      foreach my $parameter qw(
                                rdcontrol_reg_b
                                address_reg_b
                                indata_reg_b
                                wrcontrol_wraddress_reg_b
                                byteena_reg_b
-                               ))
+                               )
       {
          $this->parameter_map({rdcontrol_reg_b => $val});
       }

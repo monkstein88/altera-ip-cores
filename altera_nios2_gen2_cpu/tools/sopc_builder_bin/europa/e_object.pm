@@ -575,7 +575,7 @@ sub set
      }
 
   my $function;
-  foreach $function (sort keys (%$p_hash))
+  foreach $function (keys (%$p_hash))
   {
      $this->$function($$p_hash{$function});
   }

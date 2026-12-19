@@ -348,8 +348,8 @@ sub add_outputs
   for my $i (0 .. -1 + @{$self->{TABLE}})
   {
     my $table_ref = $self->{TABLE};
-    my $stt_ref = $table_ref->[$i];
-    my $curstate = $stt_ref->[1];
+    my $stt_ref = @{$table_ref}->[$i];
+    my $curstate = @{$stt_ref}->[1];
     if (!defined($curstate))
     {
       print STDERR "failed to locate curstate at i = $i, state: '$state'\n";
@@ -357,10 +357,10 @@ sub add_outputs
     
     if ($curstate eq $state)
     {
-      my $existing_output_ref = $stt_ref->[3];
+      my $existing_output_ref = @{$stt_ref}->[3];
       
 
-      my $stt_inputs_ref = $stt_ref->[0];
+      my $stt_inputs_ref = @{$stt_ref}->[0];
       my %stt_inputs = %{$stt_inputs_ref};
 
       my $match = 1;
@@ -773,12 +773,12 @@ sub update
       for my $oa_ref (@assignments)
       {
 
-        my $state_name = $self->_create_flipflop_name($oa_ref->[0]);
-        my $state = $oa_ref->[0];
+        my $state_name = $self->_create_flipflop_name(@$oa_ref->[0]);
+        my $state = @$oa_ref->[0];
 
 
-        my %input_hash = %{$oa_ref->[2]};
-        my $output_value = $oa_ref->[1];
+        my %input_hash = %{@$oa_ref->[2]};
+        my $output_value = @$oa_ref->[1];
 
         if (!exists($transition{$state}))
         {
@@ -794,7 +794,7 @@ sub update
       for my $state (sort keys %transition)
       {
 
-        my @list = grep {$state eq $_->[1]} @{$self->{TABLE}};
+        my @list = grep {$state eq @{$_}->[1]} @{$self->{TABLE}};
         my $can_crush = 1;
 
 

@@ -83,8 +83,6 @@ Very little; [`NOTICE`](NOTICE) has the complete list:
 
 - `altera_nios2_unit_hw.tcl` finds the core's files next to itself instead of inside the Quartus installation,
   and runs the bundled `eperlcmd` for the system it is on. [Difference](doc/altera_nios2_unit_hw.tcl.diff).
-- Five of the 172 Perl library files have small edits that do not change what the core generates. See
-  [doc/EUROPA-EDITS.md](doc/EUROPA-EDITS.md).
 - New: the starter script `tools/linux64/eperl.sh` and the index `nios2_legacy.ipx`.
 
 ---
@@ -137,5 +135,4 @@ In [`doc/`](doc/):
 |---|---|
 | [nios2-rtl-generation-study.md](doc/nios2-rtl-generation-study.md) | How Platform Designer generates the CPU, and how its RTL is organised |
 | [PATCHES.md](doc/PATCHES.md) | What was taken from 18.1, what was changed and why, on Linux and on Windows |
-| [EUROPA-EDITS.md](doc/EUROPA-EDITS.md) | The five edits in the Perl libraries |
 | [altera_nios2_unit_hw.tcl.diff](doc/altera_nios2_unit_hw.tcl.diff) | The changed hw.tcl compared with Intel's original |
